@@ -20,6 +20,28 @@ the top heading until it ships.
   is float32 round-off. Checkpoints and API are unchanged. Output audio changes
   by roughly 30–35 dB below the signal.
 
+- **Kokoro, TTS and the benchmark targets did not compile on a fresh resolve.**
+  `MLXUtilsLibrary` was declared `from: "0.0.6"`, and 0.0.7 removed the
+  `BenchmarkTimer` that `KokoroTTS` calls. `Package.resolved` kept this
+  repository on 0.0.6, so nothing here noticed; a package depending on this one
+  resolves for itself and got 0.0.7. The requirement is now `exact: "0.0.6"`.
+
+### Changed
+
+- **`mlx-swift` is a range, not one minor.** Held to 0.29.x, this package could
+  not be resolved next to anything that needs a newer MLX. It now accepts
+  `0.29.1 ..< 0.32.0`, with `mlx-swift-lm` at `2.29.3 ..< 3.0.0` and
+  `swift-transformers` at `1.1.6 ..< 1.3.0`. The three move together, because
+  each `mlx-swift-lm` 2.x release pins a single `mlx-swift` minor. Built at
+  0.29.1, 0.30.6 and 0.31.6; `Package.resolved` is unchanged, so this repository
+  still builds and tests on 0.29.1.
+
+  Resolving past 0.29 has two consequences for a consumer. `mlx-swift` 0.30 and
+  later require macOS 14 and iOS 17, which this package's own floor already
+  exceeds. And `mlx-swift` 0.31.6 ships a build plug-in that `xcodebuild` refuses
+  to run until it is trusted. `mlx-swift` 0.32 and later need `mlx-swift-lm` 3.x,
+  which `TranslateGemmaProvider` has not been ported to.
+
 ## 0.2.0 — 2026-11-19
 
 ### Added
