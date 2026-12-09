@@ -148,7 +148,7 @@ public class MossformerBlock: Module {
         // Max rotary embedding dimensions of 32, partial Rotary embeddings, from Wang et al - GPT-J
         let rotaryPosEmb = RoPE(
             dimensions: min(32, queryKeyDim),
-            traditional: false, // Must match Python MLX implementation
+            traditional: true, // Adjacent pairs, matching rotary_embedding_torch in the PyTorch original
             base: 10000
         )
         
@@ -236,7 +236,7 @@ public class MossformerBlockGFSMN: Module {
         // Rotary positional embedding for attention
         let rotaryPosEmb = RoPE(
             dimensions: min(32, queryKeyDim),
-            traditional: false, // Must match Python MLX implementation
+            traditional: true, // Adjacent pairs, matching rotary_embedding_torch in the PyTorch original
             base: 10000
         )
         

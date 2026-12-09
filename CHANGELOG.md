@@ -3,6 +3,23 @@
 Notable changes per release. Dates are the tag date; unreleased work sits under
 the top heading until it ships.
 
+## 0.2.1 — unreleased
+
+### Fixed
+
+- **MossFormer2 SE 48K and MossFormer2 SS** rotated the wrong feature pairs in
+  their rotary position embedding. The PyTorch originals use
+  `rotary_embedding_torch`, which rotates adjacent pairs `(x0, x1), (x2, x3), …`;
+  the ports built `RoPE` with `traditional: false`, which pairs `x[i]` with
+  `x[i + d/2]`. Either layout encodes relative position, so the output stayed
+  plausible, but it was not the one the checkpoints were trained with. Both
+  models now pass `traditional: true`.
+
+  Against PyTorch with the same weights and input, SE's predicted mask moves
+  from 16 dB to 119 dB SNR and SS's separated output from 30 dB to 128 dB, which
+  is float32 round-off. Checkpoints and API are unchanged. Output audio changes
+  by roughly 30–35 dB below the signal.
+
 ## 0.2.0 — 2026-11-19
 
 ### Added
