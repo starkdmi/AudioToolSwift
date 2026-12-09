@@ -108,14 +108,28 @@ let package = Package(
         ),
     ],
     dependencies: [
-        // MLX for neural engine operations
-        .package(url: "https://github.com/ml-explore/mlx-swift", .upToNextMinor(from: "0.29.1")),
+        // MLX for neural engine operations.
+        //
+        // A range rather than one minor: held to 0.29.x, this package could not be
+        // resolved next to anything that needs a newer mlx-swift. The three ranges
+        // below move together, because each mlx-swift-lm 2.x release pins a single
+        // mlx-swift minor and 2.31 moves to swift-transformers 1.2:
+        //
+        //   mlx-swift 0.29.x   mlx-swift-lm 2.29.x   swift-transformers 1.1.x
+        //   mlx-swift 0.30.x   mlx-swift-lm 2.30.x   swift-transformers 1.1.x
+        //   mlx-swift 0.31.x   mlx-swift-lm 2.31.x   swift-transformers 1.2.x
+        //
+        // Built at 0.29.1, 0.30.6 and 0.31.6. The upper bounds stop where it stops
+        // building: mlx-swift 0.32 and later need mlx-swift-lm 3.x, which changed how
+        // a model is loaded, and `TranslateGemmaProvider` has not been ported to it.
+        // `Package.resolved` stays on the first row.
+        .package(url: "https://github.com/ml-explore/mlx-swift", "0.29.1" ..< "0.32.0"),
 
         // MLX LLM for TranslateGemma translation
-        .package(url: "https://github.com/ml-explore/mlx-swift-lm", .upToNextMinor(from: "2.29.3")),
+        .package(url: "https://github.com/ml-explore/mlx-swift-lm", "2.29.3" ..< "3.0.0"),
 
         // HuggingFace Hub for model downloading
-        .package(url: "https://github.com/huggingface/swift-transformers.git", .upToNextMinor(from: "1.1.6")),
+        .package(url: "https://github.com/huggingface/swift-transformers.git", "1.1.6" ..< "1.3.0"),
 
         // Resampling, STFT, and audio I/O.
         .package(url: "https://github.com/starkdmi/SwiftAudio", exact: "1.5.0"),
@@ -128,8 +142,7 @@ let package = Package(
         // reference-parity figures; copying the source in would fork both.
         //
         // Its own requirement on mlx-swift is `0.29.1 ..< 0.33.0`, which contains
-        // the `.upToNextMinor(from: "0.29.1")` above, so the graph still resolves
-        // to the 0.29.x every vendored model target was built against.
+        // the range above.
         //
         // `exact:` rather than a range: the provider below depends on `isolate`
         // resampling internally and on `IsolationStream`'s push/flush contract, and
@@ -164,8 +177,7 @@ let package = Package(
         //   what keeps the fork alive.
         //
         // Pinned off 1.0.5 rather than 1.0.6 because 1.0.6 requires mlx-swift exactly
-        // 0.30.2, which conflicts with the 0.29.x every model target here was built
-        // against.
+        // 0.30.2, which would hold the whole graph to that one release.
         //
         // `exact:` on a tag rather than `revision:` because a package that carries a
         // revision requirement cannot be depended on by version at all - SwiftPM
@@ -180,7 +192,10 @@ let package = Package(
             url: "https://github.com/starkdmi/MisakiSwift",
             exact: "1.0.5-static.1"
         ),
-        .package(url: "https://github.com/mlalma/MLXUtilsLibrary.git", from: "0.0.6"),
+        // `exact:` because 0.0.7 removed `BenchmarkTimer`, which KokoroSwift calls.
+        // With `from: "0.0.6"` a fresh resolve picked 0.0.7 and the Kokoro, TTS and
+        // benchmark targets stopped compiling; `Package.resolved` hid that here.
+        .package(url: "https://github.com/mlalma/MLXUtilsLibrary.git", exact: "0.0.6"),
 
         // VAD, transcription, diarization. Upstream, not a fork.
         //
