@@ -71,6 +71,25 @@ the top heading until it ships.
   seconds never showed it. `loadAudio` now reads through `loadBuffer`, which
   returns the same single channel without that step.
 
+- **Chatterbox's S3Gen was conditioned through two resamplers, neither of them
+  the reference's.** `S3Gen.embed_ref` in PyTorch Chatterbox brings its 24 kHz
+  reference clip to 16 kHz with `torchaudio.transforms.Resample` at its
+  defaults, and takes both the speaker embedding and the prompt speech tokens
+  from that one signal. The port's comments said the reference used scipy
+  there. It resampled once with scipy's default filter for the speaker encoder
+  and again with `kaiser_best` for the tokenizer, so the two were computed from
+  different audio and neither from what the reference computes them from. Both
+  now come from `S3Token2Mel.referenceSignals`, which resamples as torchaudio
+  does, through SwiftAudio's `resampleTorchaudio`, and is tested against stored
+  output of torchaudio 2.6.0.
+
+  On five speech clips the speaker encoder's input was 36 to 52 dB from the
+  signal the reference uses and the tokenizer's 26 to 44 dB. What that does to
+  the tokens, the embedding and the cloned voice was not measured; that needs
+  the whole model. The voice encoder and T3's prompt tokens are still fed by
+  `kaiser_best` where the reference uses librosa's resampler, and are
+  unchanged. Checkpoints and API are unchanged.
+
 - **FRCRN and MossFormer2 SE 48K could end in silence.** Both run 4 s chunks
   every 3 s and keep the middle of each, discarding 0.5 s at either edge. The
   loop that feeds them stopped once a chunk would start within 1 s of the end

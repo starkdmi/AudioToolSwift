@@ -597,12 +597,12 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
         let wav = MLXArray(audio.samples)
         let sourceSampleRate = audio.sampleRate
 
-        // Band-limited sinc, not `resampleAudioPolyphase`, for every conditioning
-        // resample here. scipy's default filter puts its cutoff at Nyquist and folds
-        // content from above 8 kHz back into the band - measured -20.9 dB alias
-        // rejection against -55.8 dB for this one - and the S3 tokenizer resolves the
-        // difference into different speech tokens. `S3Gen.embed_ref` is the one place
-        // that must keep the scipy filter, because the reference uses it there too.
+        // Two resamplers, as in the reference. `prepare_conditionals` brings the
+        // clip to 24 kHz and to 16 kHz with librosa, a band-limited sinc, for which
+        // `kaiser_best` stands in here. `S3Gen.embed_ref` then makes its own 16 kHz
+        // signal from the 24 kHz one with torchaudio's default resampler, and takes
+        // both its prompt tokens and its speaker embedding from that: see
+        // `S3Token2Mel.referenceSignals`.
         //
         // VoiceEncoder expects 16 kHz. Resample explicitly so both file and
         // AudioBuffer configuration follow the same conditioning path.
@@ -623,11 +623,9 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
         )
         let decoderConditioningLength = 10 * S3GEN_SR
         let wav24kTrimmed = wav24k[0..<min(decoderConditioningLength, wav24k.shape[0])]
-        let wav16kFrom24k = resampleAudioKaiserBest(
-            wav24kTrimmed,
-            origSR: S3GEN_SR,
-            targetSR: S3_SR
-        )
+        // The signal `embed_ref` takes its speaker embedding from, so that the
+        // tokens it is given describe the same samples.
+        let wav16kFrom24k = S3Token2Mel.referenceSignals(wav24kTrimmed, ref_sr: S3GEN_SR).wav16[0]
         let mel = logMelSpectrogramCompat(wav16kFrom24k, nMels: 128)
         let melBatch = mel.expandedDimensions(axis: 0)
         let melLength = MLXArray([Int32(melBatch.shape[2])])

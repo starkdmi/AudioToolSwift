@@ -31,41 +31,44 @@ public class S3Token2Mel: Module {
         super.init()
     }
     
+    /// The two signals `embed_ref` works from, each `[batch, samples]`: the reference
+    /// at S3Gen's 24 kHz, for the prompt mel, and at 16 kHz, for the speaker embedding
+    /// and the prompt speech tokens.
+    ///
+    /// PyTorch Chatterbox makes both with `torchaudio.transforms.Resample(ref_sr, rate)`
+    /// at its defaults, and takes the speaker embedding and the tokens from the one
+    /// 16 kHz signal. Here the tokenizer runs outside this module, so the signal is
+    /// available on its own: a caller tokenizes `wav16` and passes the tokens to
+    /// ``embed_ref(ref_wav:ref_sr:ref_speech_tokens:ref_speech_token_lens:)``, which
+    /// takes its speaker embedding from the same samples.
+    public static func referenceSignals(
+        _ ref_wav: MLXArray, ref_sr: Int
+    ) -> (wav24: MLXArray, wav16: MLXArray) {
+        var wav = ref_wav
+        if wav.ndim == 1 {
+            wav = wav.expandedDimensions(axis: 0)
+        }
+
+        func resampleBatch(_ audio: MLXArray, targetSR: Int) -> MLXArray {
+            if ref_sr == targetSR { return audio }
+            var resampled: [MLXArray] = []
+            resampled.reserveCapacity(audio.shape[0])
+            for i in 0..<audio.shape[0] {
+                resampled.append(resampleAudioTorchaudio(audio[i], origSR: ref_sr, targetSR: targetSR))
+            }
+            return stacked(resampled, axis: 0)
+        }
+
+        return (resampleBatch(wav, targetSR: S3GEN_SR), resampleBatch(wav, targetSR: S3_SR))
+    }
+
     public func embed_ref(
         ref_wav: MLXArray,
         ref_sr: Int,
         ref_speech_tokens: MLXArray,
         ref_speech_token_lens: MLXArray
     ) -> [String: MLXArray] {
-        var wav = ref_wav
-        if wav.ndim == 1 {
-            wav = wav.expandedDimensions(axis: 0)
-        }
-
-        func resampleBatch(_ audio: MLXArray, origSR: Int, targetSR: Int) -> MLXArray {
-            if origSR == targetSR { return audio }
-            if audio.shape[0] == 1 {
-                let resampled = resampleAudioPolyphase(audio[0], origSR: origSR, targetSR: targetSR)
-                return resampled.expandedDimensions(axis: 0)
-            }
-            var resampled: [MLXArray] = []
-            resampled.reserveCapacity(audio.shape[0])
-            for i in 0..<audio.shape[0] {
-                resampled.append(resampleAudioPolyphase(audio[i], origSR: origSR, targetSR: targetSR))
-            }
-            let maxLen = resampled.map { $0.shape[0] }.max() ?? 0
-            let padded = resampled.map { sample -> MLXArray in
-                if sample.shape[0] < maxLen {
-                    let pad = MLXArray.zeros([maxLen - sample.shape[0]], dtype: sample.dtype)
-                    return concatenated([sample, pad], axis: 0)
-                }
-                return sample
-            }
-            return stacked(padded, axis: 0)
-        }
-
-        let wav24 = resampleBatch(wav, origSR: ref_sr, targetSR: S3GEN_SR)
-        let wav16 = resampleBatch(wav, origSR: ref_sr, targetSR: S3_SR)
+        let (wav24, wav16) = Self.referenceSignals(ref_wav, ref_sr: ref_sr)
 
         let refMels24: MLXArray
         do {
