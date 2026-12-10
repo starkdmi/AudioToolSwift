@@ -132,7 +132,7 @@ let package = Package(
         .package(url: "https://github.com/huggingface/swift-transformers.git", "1.1.6" ..< "1.3.0"),
 
         // Resampling, STFT, and audio I/O.
-        .package(url: "https://github.com/starkdmi/SwiftAudio", exact: "1.5.0"),
+        .package(url: "https://github.com/starkdmi/SwiftAudio", exact: "1.6.0"),
 
         // The Inworld Voice Isolator on MLX: the offline and the causal realtime
         // checkpoint, the streaming session, and a kaiser_best resampler.

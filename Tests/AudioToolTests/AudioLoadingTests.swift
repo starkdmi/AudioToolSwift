@@ -29,16 +29,24 @@ struct AudioLoadingTests {
     }
 
     private func writeWAV(_ samples: [Float], sampleRate: Int, in directory: URL) throws -> URL {
+        try writeWAV(channels: [samples], sampleRate: sampleRate, in: directory)
+    }
+
+    /// One array per channel, all the same length.
+    private func writeWAV(channels: [[Float]], sampleRate: Int, in directory: URL) throws -> URL {
         let url = directory.appendingPathComponent("\(UUID().uuidString).wav")
+        let count = channels[0].count
         let format = try #require(AVAudioFormat(
             commonFormat: .pcmFormatFloat32, sampleRate: Double(sampleRate),
-            channels: 1, interleaved: false))
+            channels: AVAudioChannelCount(channels.count), interleaved: false))
         let buffer = try #require(AVAudioPCMBuffer(
-            pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)))
-        buffer.frameLength = AVAudioFrameCount(samples.count)
+            pcmFormat: format, frameCapacity: AVAudioFrameCount(count)))
+        buffer.frameLength = AVAudioFrameCount(count)
         let destination = try #require(buffer.floatChannelData)
-        samples.withUnsafeBufferPointer {
-            destination[0].update(from: $0.baseAddress!, count: samples.count)
+        for (index, samples) in channels.enumerated() {
+            samples.withUnsafeBufferPointer {
+                destination[index].update(from: $0.baseAddress!, count: count)
+            }
         }
         // The file is closed, and its header completed, when it is released.
         try autoreleasepool {
@@ -74,6 +82,24 @@ struct AudioLoadingTests {
             #expect(loaded.channels == 1)
             #expect(loaded.samples.count == count)
             #expect(loaded.samples == samples)
+        }
+    }
+
+    /// Both channels are multiples of 1/16384, so their sum and half of it are exact
+    /// in `Float`. Before SwiftAudio 1.6.0 the loader returned the left channel and
+    /// dropped the right.
+    @Test("A stereo file comes back as the mean of its channels")
+    func stereoIsMixedDown() async throws {
+        try await withTemporaryDirectory { directory in
+            let left = ramp(16002)
+            let right = left.indices.map { Float(($0 * 7) % 4096) / 8192 - 0.125 }
+            let url = try writeWAV(channels: [left, right], sampleRate: 16000, in: directory)
+
+            let loaded = try await AudioEngine().loadAudio(from: url)
+            #expect(loaded.channels == 1)
+            #expect(loaded.samples.count == left.count)
+            #expect(loaded.samples == zip(left, right).map { ($0 + $1) / 2 })
+            #expect(loaded.samples != left)
         }
     }
 
