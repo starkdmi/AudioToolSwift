@@ -115,24 +115,12 @@ private func resampleChannel(
             quality: AVAudioQuality.max,
             expectedLength: expectedLength
         )
-    case .kaiserBest:
+    case .kaiserBest, .auto:
+        // One filter in both directions. `.auto` used to interpolate upward, on the
+        // reasoning that upsampling has nothing to alias; it has images instead, and
+        // an interpolator's passband is not flat.
         return resampleBandLimited(samples, fromRate: fromRate, toRate: toRate,
                                    expectedLength: expectedLength)
-    case .auto:
-        // Upsampling has nothing to alias, so the cheap interpolator is honest there.
-        // Downsampling does, so it goes through the converter.
-        if toRate > fromRate {
-            return resampleCubic(samples, fromRate: Float(fromRate),
-                                 toRate: Float(toRate), outputLength: expectedLength)
-        }
-        return try resampleAVAudioConverter(
-            samples,
-            fromRate: Float(fromRate),
-            toRate: Float(toRate),
-            algorithm: AVSampleRateConverterAlgorithm_Normal,
-            quality: AVAudioQuality.high,
-            expectedLength: expectedLength
-        )
     }
 }
 

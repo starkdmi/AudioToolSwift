@@ -45,13 +45,13 @@ public actor MossFormer2SE48KProvider: SpeechEnhancer {
     public nonisolated let sampleRate: Int = 48000
     public nonisolated let inputChannels: Int = 1
 
-    /// Matches the standalone generator, which builds `AudioLoader` without naming a
-    /// resampling method and so gets `.auto` - cubic up, AVAudioConverter Normal at
-    /// `.medium` down. `starkdmi/mossformer_se_mlx`, `swift/Sources/Generate/main.swift`.
+    /// The standalone generator builds `AudioLoader` without naming a resampling
+    /// method, so the port never chose one: `.auto`, a band-limited sinc in both
+    /// directions. `starkdmi/mossformer_se_mlx`, `swift/Sources/Generate/main.swift`.
     ///
-    /// Not Mastering: the Swift port was validated against the Python reference
-    /// (`scipy.signal.resample`) with the loader's ordinary settings, and that is the
-    /// behaviour to reproduce, not the best-sounding one available.
+    /// Not Mastering, which nothing in the port names. And not what the loader did
+    /// when the generator was written, which `.auto` used to copy: see
+    /// ``AudioToolCore/ResamplingQuality/auto``.
     public nonisolated var preferredResamplingQuality: AudioToolCore.ResamplingQuality { .auto }
     public nonisolated let outputChannels: Int = 1
     public nonisolated let minChunkSize: Int = 9600   // 0.2s at 48kHz
@@ -463,9 +463,9 @@ public actor FRCRNSE16KProvider: SpeechEnhancer {
     public nonisolated let sampleRate: Int = 16000
     public nonisolated let inputChannels: Int = 1
 
-    /// Matches the standalone generator, which builds `AudioLoader` with
-    /// `normalizationMode: .none` - to match Python's soundfile - and leaves the
-    /// resampling method at `.auto`.
+    /// The standalone generator builds `AudioLoader` with `normalizationMode: .none` -
+    /// to match Python's soundfile - and names no resampling method, so the port never
+    /// chose one: `.auto`, a band-limited sinc in both directions.
     public nonisolated var preferredResamplingQuality: AudioToolCore.ResamplingQuality { .auto }
     public nonisolated let outputChannels: Int = 1
     public nonisolated let minChunkSize: Int = 3200   // 0.2s at 16kHz

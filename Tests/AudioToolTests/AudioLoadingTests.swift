@@ -9,12 +9,14 @@ import Testing
 import Foundation
 import AVFoundation
 @testable import AudioTool
+import AudioToolCore
 
 /// Files written here as 32-bit float WAV, which stores a `Float` exactly, and read
 /// back through the engine.
 ///
-/// Hermetic: no model and no MLX evaluation.
-@Suite("Loading audio files")
+/// Hermetic: no model and no MLX evaluation. Serialized, so that the resampling in
+/// these does not compete for cores with the timing-sensitive suites beside them.
+@Suite("Loading audio files", .serialized)
 struct AudioLoadingTests {
 
     /// A directory for one test's files, removed when the test is done with it.
@@ -72,6 +74,63 @@ struct AudioLoadingTests {
             #expect(loaded.channels == 1)
             #expect(loaded.samples.count == count)
             #expect(loaded.samples == samples)
+        }
+    }
+
+    // MARK: - At another rate
+
+    /// A file loaded at a rate is the file loaded and then resampled to it: one
+    /// resampler, whichever way the audio arrives.
+    @Test("Loading at a rate is loading, then resampling", arguments: [
+        (48000, 16000), (44100, 16000), (16000, 48000), (22050, 44100),
+    ])
+    func loadingAtARateMatchesResampling(from: Int, to: Int) async throws {
+        try await withTemporaryDirectory { directory in
+            let count = from / 4 + 9
+            let samples = (0..<count).map { index -> Float in
+                let t = Double(index) / Double(from)
+                let low = 0.4 * sin(2 * Double.pi * 440 * t)
+                let high = 0.2 * sin(2 * Double.pi * 0.3 * Double(from) * t)
+                return Float(low + high)
+            }
+            let url = try writeWAV(samples, sampleRate: from, in: directory)
+            let engine = AudioEngine()
+
+            let atRate = try await engine.loadAudio(from: url, targetSampleRate: to)
+            let native = try await engine.loadAudio(from: url)
+            #expect(native.samples == samples)
+            #expect(atRate.sampleRate == to)
+            #expect(atRate.channels == 1)
+            #expect(atRate.frameCount == Int((Double(count) * Double(to) / Double(from)).rounded()))
+            #expect(atRate.samples == (try native.resampled(to: to, quality: .auto)).samples)
+        }
+    }
+
+    @Test("Asking for the file's own rate changes nothing")
+    func loadingAtTheSameRate() async throws {
+        try await withTemporaryDirectory { directory in
+            let samples = ramp(16002)
+            let url = try writeWAV(samples, sampleRate: 16000, in: directory)
+            let loaded = try await AudioEngine().loadAudio(from: url, targetSampleRate: 16000)
+            #expect(loaded.sampleRate == 16000)
+            #expect(loaded.samples == samples)
+        }
+    }
+
+    /// 0.9 for 5 ms and then silence. Through SwiftAudio 1.5.0's own downsampling the
+    /// converter reads the start of the file as look-ahead past its end, and the
+    /// opening of the file reappears in the last samples.
+    @Test("A file that ends in silence still does at a lower rate")
+    func theEndOfTheFileIsTheEndOfTheOutput() async throws {
+        try await withTemporaryDirectory { directory in
+            var samples = [Float](repeating: 0, count: 48000)
+            for index in 0..<240 { samples[index] = 0.9 }
+            let url = try writeWAV(samples, sampleRate: 48000, in: directory)
+
+            let loaded = try await AudioEngine().loadAudio(from: url, targetSampleRate: 16000)
+            #expect(loaded.frameCount == 16000)
+            #expect((loaded.samples.suffix(64).map { abs($0) }.max() ?? 1) < 1e-6)
+            #expect((loaded.samples[400...].map { abs($0) }.max() ?? 1) < 1e-3)
         }
     }
 }

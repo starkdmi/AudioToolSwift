@@ -214,7 +214,9 @@ public actor AudioEngine {
     
     /// Load audio from file
     ///
-    /// Uses SwiftAudio (AudioUtils) to load and resample audio files.
+    /// Decodes with SwiftAudio (AudioUtils), which returns one channel, and converts
+    /// the rate with this package's own resampler at ``ResamplingQuality/auto``, so a
+    /// file loaded at a rate and a buffer resampled to it are the same samples.
     /// Supports WAV, CAF, MP3, M4A, and other formats supported by AVFoundation.
     ///
     /// - Parameters:
@@ -226,34 +228,25 @@ public actor AudioEngine {
             throw AudioToolError.audioFileNotFound(url)
         }
         
-        // Configure AudioLoader - preserve source rate when targetSampleRate is nil
-        let config: AudioLoader.Configuration
-        if let targetRate = targetSampleRate {
-            config = AudioLoader.Configuration(
-                targetSampleRate: Double(targetRate),
-                maxDuration: 3600.0,  // 1 hour max
-                normalizationMode: .none,
-                resamplingMethod: .auto
-            )
-        } else {
-            // Preserve source sample rate - use a placeholder value since resamplingMethod is .none
-            config = AudioLoader.Configuration(
-                targetSampleRate: 48000,  // Ignored when resamplingMethod is .none
-                maxDuration: 3600.0,
-                normalizationMode: .none,
-                resamplingMethod: .none
-            )
-        }
+        // The loader decodes and nothing more. Its own resampling is left out so that
+        // there is one resampler here and not two to keep in step: SwiftAudio 1.5.0's
+        // default interpolates upward and, downward, runs a converter that reads the
+        // start of the file as what follows its end.
+        let loader = AudioLoader(config: AudioLoader.Configuration(
+            targetSampleRate: 48000,  // Ignored when resamplingMethod is .none
+            maxDuration: 3600.0,  // 1 hour max
+            normalizationMode: .none,
+            resamplingMethod: .none
+        ))
         
-        let loader = AudioLoader(config: config)
-        
+        let decoded: AudioToolCore.AudioBuffer
         do {
             // `loadBuffer`, not `loadMonoBuffer`. Both return one channel, and in
             // SwiftAudio 1.5.0 the second takes a mono buffer for interleaved stereo
             // at some lengths - about one in twelve at 44.1 and 48 kHz - and returns
             // every pair of frames averaged into one: half the audio.
             let audioData = try loader.loadBuffer(from: url)
-            return AudioToolCore.AudioBuffer(
+            decoded = AudioToolCore.AudioBuffer(
                 samples: audioData.samples,
                 sampleRate: audioData.sampleRate,
                 channels: 1
@@ -271,6 +264,11 @@ public actor AudioEngine {
                 throw AudioToolError.resourceUnavailable(error.localizedDescription)
             }
         }
+        
+        guard let targetSampleRate, targetSampleRate != decoded.sampleRate else {
+            return decoded
+        }
+        return try decoded.resampled(to: targetSampleRate, quality: .auto)
     }
     
     /// Save audio to file

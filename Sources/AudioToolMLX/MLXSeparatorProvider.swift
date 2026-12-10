@@ -376,13 +376,13 @@ public actor DemucsProvider: MusicSeparator {
     
     public nonisolated let sampleRate: Int = 44100
 
-    /// Matches the standalone generator, which builds `AudioLoader` with
-    /// `targetSampleRate: 44100` and leaves the resampling method at `.auto`.
+    /// The standalone generator builds `AudioLoader` with `targetSampleRate: 44100`
+    /// and names no resampling method, so the port never chose one: `.auto`, a
+    /// band-limited sinc in both directions.
     ///
-    /// Not Mastering. The Python reference uses `torchaudio.transforms.Resample`, and
-    /// the Swift port was validated against it through the loader's ordinary
-    /// settings - so `.auto` is the measured answer and Mastering would be a guess
-    /// that happens to sound better.
+    /// Not Mastering, which nothing in the port names. The Python reference uses
+    /// `torchaudio.transforms.Resample`, which is a windowed sinc as this is, with a
+    /// different window.
     public nonisolated var preferredResamplingQuality: AudioToolCore.ResamplingQuality { .auto }
     /// The model's input width, and the layout the facade converts to - not a
     /// restriction on what this provider accepts.
