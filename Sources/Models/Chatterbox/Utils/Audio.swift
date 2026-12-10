@@ -49,6 +49,12 @@ public func resampleAudio(
 
 // MARK: - Silence trimming
 
+/// `librosa.effects.trim(audio, top_db: topDb)`: the audio from the first to the last
+/// frame whose level is within `topDb` of the loudest frame's.
+///
+/// Frame `t` is the 2048 samples centred on sample `t * 512`. librosa keeps from
+/// `first * 512` up to `(last + 1) * 512`, one hop past the last such frame, and so
+/// does this.
 public func trimSilenceLibrosa(_ audio: MLXArray, topDb: Float) -> MLXArray {
     let frameLength = 2048
     let hopLength = 512
@@ -81,7 +87,10 @@ public func trimSilenceLibrosa(_ audio: MLXArray, topDb: Float) -> MLXArray {
     }
     let last = rmsDbArray.lastIndex(where: { $0 > threshold }) ?? first
     let startSample = max(0, first * hopLength)
-    let endSample = min(audio.dim(0), last * hopLength + frameLength)
+    // One hop past the last frame, not one frame length past its start:
+    // `last * hopLength + frameLength` keeps 1536 samples more than librosa does, of
+    // the silence this exists to remove, at the end of every clip that has any.
+    let endSample = min(audio.dim(0), (last + 1) * hopLength)
     if endSample <= startSample {
         return audio
     }

@@ -47,6 +47,20 @@ the top heading until it ships.
   the whole difference. Checkpoints and API are unchanged; synthesized audio
   changes.
 
+- **Chatterbox trimmed less silence from the end of a reference clip than
+  `librosa.effects.trim` does.** The reference voice encoder trims every clip
+  before taking its mel spectrogram, and librosa ends the kept audio one hop
+  past the last frame above the threshold, at `(last + 1) * 512`. The port
+  ended it one frame length past that frame's start, at `last * 512 + 2048`,
+  which keeps 1536 samples more: 96 ms at the encoder's 16 kHz, on every clip
+  whose end is trimmed at all. The start was already the same.
+
+  Against librosa 0.11.0 the kept range is now identical on 22 test signals, 14
+  of which have an end to trim. The speaker embedding moves little: for 11 of
+  those 14 it is unchanged to six decimals, because the encoder averages fixed
+  windows that 96 ms rarely changes, and the cosine between old and new is
+  0.9994 for a 17.5 s clip and 0.980 for a 3 s one.
+
 ### Changed
 
 - **`mlx-swift` is a range, not one minor.** Held to 0.29.x, this package could
