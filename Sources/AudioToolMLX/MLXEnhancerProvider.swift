@@ -45,14 +45,16 @@ public actor MossFormer2SE48KProvider: SpeechEnhancer {
     public nonisolated let sampleRate: Int = 48000
     public nonisolated let inputChannels: Int = 1
 
-    /// The standalone generator builds `AudioLoader` without naming a resampling
-    /// method, so the port never chose one: `.auto`, a band-limited sinc in both
-    /// directions. `starkdmi/mossformer_se_mlx`, `swift/Sources/Generate/main.swift`.
+    /// The model's own pipeline, ClearerVoice-Studio, reads every input through
+    /// `librosa.resample` at its default, which is soxr's HQ preset in the librosa it
+    /// pins. This is the design built from that preset's published specification:
+    /// see ``AudioToolCore/ResamplingQuality/soxrHQSpecification``.
     ///
-    /// Not Mastering, which nothing in the port names. And not what the loader did
-    /// when the generator was written, which `.auto` used to copy: see
-    /// ``AudioToolCore/ResamplingQuality/auto``.
-    public nonisolated var preferredResamplingQuality: AudioToolCore.ResamplingQuality { .auto }
+    /// Against the model's output for input resampled by soxr HQ itself, on four
+    /// clips at 16 to 44.1 kHz: 61 to 75 dB with this, which is as close as two runs
+    /// of the model on one input come to each other (60 to 77 dB), and 39 to 72 dB
+    /// with the `kaiser_best` filter it had before.
+    public nonisolated var preferredResamplingQuality: AudioToolCore.ResamplingQuality { .soxrHQSpecification }
     public nonisolated let outputChannels: Int = 1
     public nonisolated let minChunkSize: Int = 9600   // 0.2s at 48kHz
     public nonisolated let recommendedChunkSize: Int = 192000  // 4s at 48kHz (optimal from benchmarks)
@@ -470,10 +472,15 @@ public actor FRCRNSE16KProvider: SpeechEnhancer {
     public nonisolated let sampleRate: Int = 16000
     public nonisolated let inputChannels: Int = 1
 
-    /// The standalone generator builds `AudioLoader` with `normalizationMode: .none` -
-    /// to match Python's soundfile - and names no resampling method, so the port never
-    /// chose one: `.auto`, a band-limited sinc in both directions.
-    public nonisolated var preferredResamplingQuality: AudioToolCore.ResamplingQuality { .auto }
+    /// The model's own pipeline, ClearerVoice-Studio, reads every input through
+    /// `librosa.resample` at its default, which is soxr's HQ preset in the librosa it
+    /// pins. This is the design built from that preset's published specification:
+    /// see ``AudioToolCore/ResamplingQuality/soxrHQSpecification``.
+    ///
+    /// Against the model's output for input resampled by soxr HQ itself, on six clips
+    /// at 8 to 48 kHz: 50 to 74 dB with this, 16 to 36 dB with the `kaiser_best`
+    /// filter it had before.
+    public nonisolated var preferredResamplingQuality: AudioToolCore.ResamplingQuality { .soxrHQSpecification }
     public nonisolated let outputChannels: Int = 1
     public nonisolated let minChunkSize: Int = 3200   // 0.2s at 16kHz
     public nonisolated let recommendedChunkSize: Int = 64000  // 4s at 16kHz

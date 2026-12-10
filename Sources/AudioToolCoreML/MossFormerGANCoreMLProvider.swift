@@ -75,6 +75,16 @@ public actor MossFormerGANCoreMLProvider: SpeechEnhancer {
     
     public nonisolated let sampleRate: Int = 16000
     public nonisolated let inputChannels: Int = 1
+
+    /// The model's own pipeline, ClearerVoice-Studio, reads every input through
+    /// `librosa.resample` at its default, which is soxr's HQ preset in the librosa it
+    /// pins. This is the design built from that preset's published specification:
+    /// see ``AudioToolCore/ResamplingQuality/soxrHQSpecification``.
+    ///
+    /// Against the model's output for input resampled by soxr HQ itself, on six clips
+    /// at 8 to 48 kHz: 50 to 63 dB with this, 18 to 36 dB with the `kaiser_best`
+    /// default it inherited before.
+    public nonisolated var preferredResamplingQuality: AudioToolCore.ResamplingQuality { .soxrHQSpecification }
     public nonisolated let outputChannels: Int = 1
     public nonisolated let minChunkSize: Int = 3200   // 0.2s at 16kHz
     public nonisolated let recommendedChunkSize: Int = 25500  // 1.594s at 16kHz (256 frames)
