@@ -24,9 +24,11 @@ extension CVAudioBuffer {
     /// Resample audio buffer to target sample rate
     /// - Parameters:
     ///   - targetSampleRate: Target sample rate in Hz
-    ///   - quality: Resampling quality (default: .balanced)
+    ///   - quality: Resampling quality. The default, `.kaiserBest`, is a band-limited
+    ///     sinc: nothing above the lower of the two Nyquist frequencies survives the
+    ///     conversion, in either direction.
     /// - Returns: New AudioBuffer at target sample rate
-    public func resampled(to targetSampleRate: Int, quality: AudioToolCore.ResamplingQuality = .balanced) throws -> CVAudioBuffer {
+    public func resampled(to targetSampleRate: Int, quality: AudioToolCore.ResamplingQuality = .kaiserBest) throws -> CVAudioBuffer {
         guard targetSampleRate > 0 else {
             throw AudioToolCore.ResamplingError.invalidParameters("Target sample rate must be positive")
         }
@@ -76,7 +78,7 @@ extension CVAudioBuffer {
     }
     
     /// Resample asynchronously (for large files)
-    public func resampledAsync(to targetSampleRate: Int, quality: AudioToolCore.ResamplingQuality = .balanced) async throws -> CVAudioBuffer {
+    public func resampledAsync(to targetSampleRate: Int, quality: AudioToolCore.ResamplingQuality = .kaiserBest) async throws -> CVAudioBuffer {
         try await Task.detached(priority: .userInitiated) {
             try self.resampled(to: targetSampleRate, quality: quality)
         }.value
@@ -113,6 +115,9 @@ private func resampleChannel(
             quality: AVAudioQuality.max,
             expectedLength: expectedLength
         )
+    case .kaiserBest:
+        return resampleBandLimited(samples, fromRate: fromRate, toRate: toRate,
+                                   expectedLength: expectedLength)
     case .auto:
         // Upsampling has nothing to alias, so the cheap interpolator is honest there.
         // Downsampling does, so it goes through the converter.
@@ -129,6 +134,29 @@ private func resampleChannel(
             expectedLength: expectedLength
         )
     }
+}
+
+/// SwiftAudio's polyphase resampler with the `kaiserBest` design, sized like every
+/// other conversion here.
+///
+/// The engine returns one frame for every output instant inside the input,
+/// `ceil(count * toRate / fromRate)`. This package sizes a conversion by
+/// `expectedOutputFrames`, which rounds to nearest, so when the two differ the engine
+/// has one frame more and it is dropped: the last one, less than half a period from
+/// the end of the input.
+private func resampleBandLimited(
+    _ samples: [Float],
+    fromRate: Int,
+    toRate: Int,
+    expectedLength: Int
+) -> [Float] {
+    var resampled = resamplePolyphase(samples, fromRate: fromRate, toRate: toRate, design: .kaiserBest)
+    if resampled.count > expectedLength {
+        resampled.removeLast(resampled.count - expectedLength)
+    } else if resampled.count < expectedLength {
+        resampled.append(contentsOf: [Float](repeating: 0, count: expectedLength - resampled.count))
+    }
+    return resampled
 }
 
 // MARK: - vDSP Optimized Mixing (Bonus)

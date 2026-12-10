@@ -73,6 +73,44 @@ the top heading until it ships.
 
 ### Changed
 
+- **Resampling is band-limited by default.** `ResamplingQuality` gains
+  `.kaiserBest`, resampy's `kaiser_best` design in SwiftAudio's polyphase
+  engine, and it replaces `.balanced` as the default of
+  `AudioProcessor.preferredResamplingQuality` and of
+  `AudioBuffer.resampled(to:)`.
+
+  `.balanced` is Catmull-Rom interpolation, which has no filter. Converting
+  48 kHz audio for a 16 kHz model was a decimation by three: everything between
+  8 and 24 kHz landed in the band at the level it had. Converting a 16 kHz
+  result back up rolled off the top of the band, 2.9 dB at 6.4 kHz, and left
+  images above 8 kHz, 8 dB below a tone at that frequency. `.kaiserBest` removes
+  what the lower of the two rates cannot hold, in either direction: aliases and
+  images measure 128 dB down or more, the response is flat to 0.85 of the lower
+  Nyquist frequency, and no delay is added. It takes about 20 ms for 30 s of
+  audio on an M1 Pro, a tenth of what `.high` takes.
+
+  This changes the input of every provider that declares no preference - the
+  FluidAudio providers, the CoreML enhancer and Apple Speech, all at 16 kHz -
+  whenever the caller's audio is at another rate, and the output of every
+  engine call that returns audio at the caller's rate. A provider that declares
+  a quality is unaffected, and `.balanced` is still there by name.
+
+  Measured on the models as well, as the SNR of a model's output against its
+  output for the same clip resampled by a reference resampler. MossFormerGAN on
+  six clips, against soxr HQ, which is what librosa resamples with: 6-27 dB
+  before, 18-36 dB now, 9 to 19 dB closer on every clip. Against torchaudio's
+  default it lands between 9 dB further and 6 dB closer, and the two references
+  are themselves 7-33 dB apart at the model's output. Silero VAD returns the
+  same speech segments on all six clips. Parakeet's transcripts are word for
+  word the same on four clips of clean speech and differ on two hard ones -
+  speech over music, and two speakers at 8 kHz - where the two references
+  disagree with each other as well. A 16 kHz enhancer's output returned to a
+  48 kHz caller carried images above 8 kHz 34 dB below the signal; they are now
+  151 dB below.
+
+  A new case is a source break for code that switches over `ResamplingQuality`
+  exhaustively.
+
 - **`mlx-swift` is a range, not one minor.** Held to 0.29.x, this package could
   not be resolved next to anything that needs a newer MLX. It now accepts
   `0.29.1 ..< 0.32.0`, with `mlx-swift-lm` at `2.29.3 ..< 3.0.0` and

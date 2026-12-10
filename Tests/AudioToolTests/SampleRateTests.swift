@@ -212,7 +212,7 @@ struct InterleavedResamplingTests {
         )
         let expected = Int((Double(input.frameCount) * 16000 / 48000).rounded())
 
-        for quality in [ResamplingQuality.fast, .balanced, .high, .auto] {
+        for quality in [ResamplingQuality.fast, .balanced, .high, .kaiserBest, .auto] {
             let output = try input.resampled(to: 16000, quality: quality)
             #expect(output.frameCount == expected,
                     "\(quality) returned \(output.frameCount), expected \(expected)")
@@ -339,9 +339,9 @@ struct ResamplingPreferenceTests {
         let outputChannels = 1
     }
 
-    @Test("Providers default to balanced")
-    func defaultsToBalanced() {
-        #expect(DefaultProcessor().preferredResamplingQuality == .balanced)
+    @Test("Providers default to the band-limited sinc")
+    func defaultsToKaiserBest() {
+        #expect(DefaultProcessor().preferredResamplingQuality == .kaiserBest)
     }
 
     @Test("A provider can declare a different quality")
@@ -654,5 +654,127 @@ struct AntiAliasingTests {
         #expect(highEnergy > 0.2, "in-band tone should survive high-quality resampling, got \(highEnergy)")
         #expect(abs(highEnergy - cubicEnergy) < 0.05,
                 "in band the two should agree: \(highEnergy) vs \(cubicEnergy)")
+    }
+}
+
+// MARK: - The default
+
+/// What a conversion does when nobody names a quality: the edge conversion for every
+/// provider that declares no preference, and every `resampled(to:)` without an
+/// argument, which is how the engine returns audio at the caller's rate.
+///
+/// It is the band-limited sinc. It used to be Catmull-Rom interpolation, which has no
+/// filter in either direction, so these check both.
+///
+/// Serialized, on half a second of audio: the resampler is arithmetic in `Double`,
+/// slow in a debug build, and run in parallel these tests would take the cores that
+/// the timing-sensitive suites beside them are measured on.
+@Suite("Default resampling quality", .serialized)
+struct DefaultResamplingTests {
+
+    /// Level of the tones below, which have amplitude 0.5: -6.02 dB.
+    private let unchanged: Double = 20 * log10(0.5)
+
+    private func tone(_ frequency: Double, sampleRate: Int, seconds: Double = 0.5) -> AudioBuffer {
+        let count = Int(Double(sampleRate) * seconds)
+        let samples = (0..<count).map { index -> Float in
+            let phase = 2 * Double.pi * frequency * Double(index) / Double(sampleRate)
+            return Float(0.5 * sin(phase))
+        }
+        return AudioBuffer(samples: samples, sampleRate: sampleRate, channels: 1)
+    }
+
+    /// Level of `audio` at `frequency` in dB relative to a sinusoid of amplitude 1,
+    /// over the middle of the buffer and under a Hann window, so that neither the
+    /// ends nor another component's leakage is what gets measured.
+    private func level(of audio: AudioBuffer, at frequency: Double) -> Double {
+        let samples = audio.samples[(audio.samples.count / 8)..<(audio.samples.count * 7 / 8)]
+        var real = 0.0
+        var imaginary = 0.0
+        var windowSum = 0.0
+        for (offset, sample) in samples.enumerated() {
+            let window = 0.5 - 0.5 * cos(2 * Double.pi * Double(offset) / Double(samples.count))
+            let phase = 2 * Double.pi * frequency * Double(offset) / Double(audio.sampleRate)
+            real += window * Double(sample) * cos(phase)
+            imaginary -= window * Double(sample) * sin(phase)
+            windowSum += window
+        }
+        let amplitude = 2 * (real * real + imaginary * imaginary).squareRoot() / windowSum
+        return 20 * log10(max(amplitude, 1e-12))
+    }
+
+    @Test("The default is the band-limited sinc")
+    func defaultIsKaiserBest() throws {
+        let input = tone(1000, sampleRate: 44100)
+        #expect(try input.resampled(to: 16000).samples
+                    == input.resampled(to: 16000, quality: .kaiserBest).samples)
+        #expect(try input.resampled(to: 48000).samples
+                    == input.resampled(to: 48000, quality: .kaiserBest).samples)
+    }
+
+    /// 15 kHz does not exist at 16 kHz. Interpolation alone returns it as a 1 kHz tone
+    /// at the level it came in with.
+    @Test("Going down, content above the new Nyquist frequency is removed")
+    func downsamplingDoesNotAlias() throws {
+        let input = tone(15_000, sampleRate: 48000)
+        let unfiltered = try input.resampled(to: 16000, quality: .balanced)
+        #expect(abs(level(of: unfiltered, at: 1000) - unchanged) < 0.1)
+
+        let output = try input.resampled(to: 16000)
+        #expect(level(of: output, at: 1000) < unchanged - 100)
+    }
+
+    /// The band itself arrives at the level it had: 6.4 kHz is 80% of the way to the
+    /// new Nyquist frequency.
+    @Test("Going down, the band is kept", arguments: [500.0, 3000.0, 6400.0])
+    func downsamplingKeepsTheBand(frequency: Double) throws {
+        let output = try tone(frequency, sampleRate: 48000).resampled(to: 16000)
+        #expect(abs(level(of: output, at: frequency) - unchanged) < 0.01)
+    }
+
+    /// Interpolation alone takes a 6.4 kHz tone from 16 to 48 kHz 2.9 dB down and
+    /// leaves its image at 9.6 kHz, 8 dB below it.
+    @Test("Going up, the band is kept and nothing is added above it")
+    func upsamplingLeavesNoImage() throws {
+        let input = tone(6400, sampleRate: 16000)
+        let unfiltered = try input.resampled(to: 48000, quality: .balanced)
+        #expect(level(of: unfiltered, at: 6400) < unchanged - 2.5)
+        #expect(level(of: unfiltered, at: 9600) > unchanged - 15)
+
+        let output = try input.resampled(to: 48000)
+        #expect(abs(level(of: output, at: 6400) - unchanged) < 0.01)
+        #expect(level(of: output, at: 9600) < unchanged - 100)
+    }
+
+    /// A conversion that moved audio in time would misalign it with everything derived
+    /// from the original timeline, and the facade converts at the edge of every stage.
+    @Test("The default adds no delay", arguments: [(48000, 16000), (16000, 48000), (44100, 16000)])
+    func noDelay(from: Int, to: Int) throws {
+        let count = from / 4
+        let samples = (0..<count).map { index -> Float in
+            let t = Double(index) / Double(from)
+            var sum = 0.0
+            for frequency in stride(from: 200.0, to: 5000.0, by: 700.0) {
+                sum += sin(2 * Double.pi * frequency * t + frequency)
+            }
+            return Float(sum / 7)
+        }
+        let input = AudioBuffer(samples: samples, sampleRate: from, channels: 1)
+        let output = try input.resampled(to: to)
+        let reference = try input.resampled(to: to, quality: .high)
+
+        let maxLag = 32
+        func correlation(lag: Int) -> Double {
+            let range = (maxLag + 64)..<(min(output.samples.count, reference.samples.count) - maxLag - 64)
+            var dot = 0.0, a = 0.0, b = 0.0
+            for index in range {
+                let x = Double(output.samples[index]), y = Double(reference.samples[index + lag])
+                dot += x * y; a += x * x; b += y * y
+            }
+            return dot / ((a * b).squareRoot() + 1e-12)
+        }
+        let best = (-maxLag...maxLag).max { correlation(lag: $0) < correlation(lag: $1) } ?? 0
+        #expect(best == 0, "\(from) -> \(to): shifted by \(best) frames")
+        #expect(correlation(lag: 0) > 0.9999)
     }
 }
