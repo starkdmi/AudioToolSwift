@@ -43,8 +43,8 @@ final class ResamplingPreferenceTests: XCTestCase {
         }
     }
 
-    /// The rest match `AudioLoader`'s `.auto`, because their generators construct the
-    /// loader without naming a resampling method.
+    /// The rest declare `.auto`, because their generators construct `AudioLoader`
+    /// without naming a resampling method.
     ///
     /// | Provider        | Swift reference                                             |
     /// | --------------- | ----------------------------------------------------------- |
@@ -52,19 +52,16 @@ final class ResamplingPreferenceTests: XCTestCase {
     /// | Demucs          | Demucs MLX generator, `targetSampleRate: 44100`              |
     /// | FRCRN           | FRCRN generator, `normalizationMode: .none`                  |
     ///
-    /// `.auto` is cubic upward and AVAudioConverter `Normal` at `.medium` downward -
-    /// deliberately not Mastering. SwiftAudio chose those settings "for ML model
-    /// compatibility (matches FluidAudio/pyannote training data resampling)": the
-    /// models were trained on audio that had been through an ordinary resampler, so
-    /// an ordinary resampler is what reproduces them.
+    /// `.auto` is a band-limited sinc in both directions. It is not what the loader
+    /// did when those generators were written - Catmull-Rom upward, AVAudioConverter
+    /// `Normal` downward - which it used to copy: neither of those is flat in the
+    /// band, and no Python reference resamples with either.
     ///
-    /// This is the correction that matters most here. An earlier pass set these three
-    /// to `.high` on the reasoning that their Python references (`scipy.signal
-    /// .resample`, `torchaudio.transforms.Resample`) are anti-aliased and therefore
-    /// Mastering is the closest match. Both halves were wrong: the Swift port is the
-    /// thing that was validated, and it used the loader's ordinary path, so the
-    /// "closest analogue" argument was answering a question that had already been
-    /// settled by measurement.
+    /// What the declaration still records is that none of these three ports named
+    /// Mastering. An earlier pass set them to `.high` on the reasoning that their
+    /// Python references (`scipy.signal.resample`, `torchaudio.transforms.Resample`)
+    /// are anti-aliased and Mastering is therefore the closest match; nothing in the
+    /// ports supports that choice over any other band-limited filter.
     func testProvidersMatchingTheLoaderDefaultDeclareAuto() {
         let auto: [(name: String, quality: ResamplingQuality)] = [
             ("MossFormer2SE48K", MossFormer2SE48KProvider(precision: .fp32).preferredResamplingQuality),
@@ -74,13 +71,16 @@ final class ResamplingPreferenceTests: XCTestCase {
 
         for (name, quality) in auto {
             XCTAssertEqual(quality, .auto,
-                           "\(name)'s generator leaves AudioLoader at its default, so `.auto` is what it was validated with - `.high` would be a better-sounding guess, not a match")
+                           "\(name)'s generator leaves AudioLoader at its default, so `.auto` is its declaration - `.high` would be a guess the port does not make")
         }
     }
 
-    /// `.auto` is not a synonym for either of the others, in either direction.
-    /// If it collapsed onto one of them the declarations above would be decorative.
-    func testAutoDiffersFromBothFixedChoices() throws {
+    /// `.auto` is band-limited in both directions, which is what separates it from
+    /// `.balanced`, and it is not Mastering.
+    ///
+    /// It used to be `.balanced` going up, sample for sample, and this test required
+    /// that.
+    func testAutoIsBandLimitedInBothDirections() throws {
         let rate = 48000
         let samples = (0..<rate).map { i -> Float in
             let t = Float(i) / Float(rate)
@@ -100,7 +100,8 @@ final class ResamplingPreferenceTests: XCTestCase {
             return rms((0..<n).map { a.samples[$0] - b.samples[$0] }) / max(rms(b.samples), 1e-9)
         }
 
-        // Downsampling: `.auto` is Normal/.medium, distinct from both cubic and Mastering.
+        // Downsampling: the input has content to 22 kHz, and interpolation alone
+        // folds all of it into the band.
         let autoDown = try input.resampled(to: 16000, quality: .auto)
         let cubicDown = try input.resampled(to: 16000, quality: .balanced)
         let masteringDown = try input.resampled(to: 16000, quality: .high)
@@ -108,13 +109,19 @@ final class ResamplingPreferenceTests: XCTestCase {
         XCTAssertGreaterThan(difference(autoDown, cubicDown), 0.1,
                              "`.auto` should not be cubic on the way down - that is the aliasing it exists to avoid")
         XCTAssertGreaterThan(difference(autoDown, masteringDown), 0.01,
-                             "`.auto` should not be Mastering either; it is Normal at .medium")
+                             "`.auto` should not be Mastering either; the two filters end the band in different places")
 
-        // Upsampling: `.auto` is cubic, so it should agree with `.balanced` exactly.
-        let autoUp = try input.resampled(to: 96000, quality: .auto)
-        let cubicUp = try input.resampled(to: 96000, quality: .balanced)
+        // Upsampling: interpolation alone leaves an image of the whole band above the
+        // old Nyquist frequency.
+        let narrow = try input.resampled(to: 16000, quality: .auto)
+        let autoUp = try narrow.resampled(to: 48000, quality: .auto)
+        let cubicUp = try narrow.resampled(to: 48000, quality: .balanced)
         XCTAssertEqual(autoUp.samples.count, cubicUp.samples.count)
-        XCTAssertLessThan(difference(autoUp, cubicUp), 1e-6,
-                          "`.auto` upsamples with cubic, so it should be identical to `.balanced` going up")
+        XCTAssertGreaterThan(difference(autoUp, cubicUp), 0.1,
+                             "`.auto` should not be cubic on the way up either")
+
+        // And it is the default's filter, in both directions.
+        XCTAssertEqual(autoDown.samples, try input.resampled(to: 16000, quality: .kaiserBest).samples)
+        XCTAssertEqual(autoUp.samples, try narrow.resampled(to: 48000, quality: .kaiserBest).samples)
     }
 }

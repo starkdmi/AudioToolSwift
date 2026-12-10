@@ -111,6 +111,45 @@ the top heading until it ships.
   A new case is a source break for code that switches over `ResamplingQuality`
   exhaustively.
 
+- **`.auto` is band-limited in both directions, and `loadAudio` resamples with
+  it.** `ResamplingQuality.auto` copied what SwiftAudio's `AudioLoader` did by
+  default: Catmull-Rom interpolation when upsampling, AVAudioConverter's
+  `Normal` algorithm when downsampling. `Normal` from 48 to 16 kHz measures
+  1.4 dB down at 6.4 kHz and 6 dB down at 7.2 kHz, inside the band it is there
+  to keep, and returns 8.4 kHz at 7.6 kHz only 25 dB down; Catmull-Rom is
+  described above. `.auto` is now the filter of `.kaiserBest` whichever way the
+  rate moves.
+
+  MossFormer2 SE 48K, FRCRN and Demucs declare `.auto`, so their input changes
+  when the caller's audio is at another rate. So does the audio the FluidAudio
+  speaker-embedding and Sortformer identification paths resample for
+  themselves.
+
+  Measured on the models the same way as the default. MossFormer2 SE 48K on
+  four clips moves from 30-36 dB to 39-70 dB against soxr-fed output and is 5
+  to 22 dB closer to torchaudio-fed output. Demucs vocals on four clips is 1 to
+  12 dB closer to soxr-fed output on three and within 1.5 dB on one that was
+  already at 78 dB, and 0 to 9 dB closer to torchaudio-fed output. FRCRN on six
+  clips is 1 to 7 dB closer to soxr-fed output and 1 to 11 dB further from
+  torchaudio-fed output: the `Normal` converter it used to be fed by rolls off
+  early, as torchaudio's default does. FRCRN's own pipeline,
+  ClearerVoice-Studio, resamples with librosa 0.10's default, which is soxr HQ,
+  so the first figure is the one that applies to it.
+
+  `AudioEngine.loadAudio(from:targetSampleRate:)` no longer resamples inside the
+  loader. It decodes at the file's rate and converts with `.auto`, so loading a
+  file at a rate gives the same samples as loading it and calling
+  `resampled(to:quality: .auto)`. That also takes a defect of SwiftAudio 1.5.0's
+  downsampling out of this path: its converter was handed the file again when it
+  asked for look-ahead past the end, so the opening of a file leaked into its
+  last samples. The frame count is now this package's, rounded to nearest, where
+  the loader rounded up going down and truncated going up.
+
+  `AudioLoaderParityTests`, which held `.auto` to the loader's output, is
+  removed with the reason for it. `audio-tool`, `audio-tool-bench` and the
+  vendored MossFormer2 SE pipeline still read files through the loader's own
+  resampler, and change when the SwiftAudio requirement does.
+
 - **`mlx-swift` is a range, not one minor.** Held to 0.29.x, this package could
   not be resolved next to anything that needs a newer MLX. It now accepts
   `0.29.1 ..< 0.32.0`, with `mlx-swift-lm` at `2.29.3 ..< 3.0.0` and

@@ -32,12 +32,13 @@ import Foundation
 ///
 ///   Two settings, not one, and the split does not follow "which is better". A model
 ///   whose generator names Mastering gets ``high``; a model whose generator leaves
-///   `AudioLoader` alone gets ``auto``, which is cubic upward and AVAudioConverter
-///   `Normal` at `.medium` downward. SwiftAudio chose those downsampling settings
-///   "for ML model compatibility (matches FluidAudio/pyannote training data
-///   resampling)" - the training audio went through an ordinary resampler, so an
-///   ordinary resampler is what reproduces it. Mastering would sound better and match
-///   less.
+///   `AudioLoader` alone gets ``auto``, a band-limited sinc in both directions.
+///
+///   ``auto`` used to copy what the loader did at the time: Catmull-Rom interpolation
+///   upward and AVAudioConverter `Normal` downward. Neither leaves the band alone,
+///   and neither is a resampler any of the Python references uses, so copying them
+///   reproduced the loader rather than anything a model was validated behind. See
+///   ``auto`` for the measurements.
 ///
 ///   The trap this table exists to close: every Python reference that resamples is
 ///   band-limited, so it is tempting to conclude they all want the best band-limited
@@ -99,25 +100,26 @@ public enum ResamplingQuality: Sendable {
     /// reproduced: a correct resampler with a published design, not a match for any
     /// one pipeline's.
     case kaiserBest
-    /// What `AudioLoader` does when nothing asks for anything else: cubic when
-    /// upsampling, AVAudioConverter `Normal` when downsampling.
+    /// For a model whose port left the choice of resampler to SwiftAudio's
+    /// `AudioLoader`: a band-limited sinc in both directions, the same filter as
+    /// ``kaiserBest``.
     ///
-    /// Deliberately *not* the best-sounding option on the downsample side: `Normal`
-    /// rather than `Mastering`, because the models were trained on audio that had
-    /// been through an ordinary resampler, so reproducing an ordinary resampler is
-    /// what matches them. Upsampling has nothing to alias, so cubic is used there.
+    /// The providers that declare it as their preference - MossFormer2 SE 48K, FRCRN
+    /// and Demucs - do so because their generators build the loader without naming a
+    /// method. It is a separate case from ``kaiserBest`` so that the declaration keeps
+    /// saying where the choice came from.
     ///
-    /// - Important: This must track the pinned SwiftAudio, not an idea of what it
-    ///   should be. `AudioLoader` at 1.0.0 uses `Normal` at `.high`; an unreleased
-    ///   change in the local checkout moves it to `.medium` "for ML model
-    ///   compatibility (matches FluidAudio/pyannote training data resampling)". If
-    ///   the dependency moves to 1.0.1, this moves with it -
-    ///   `AudioLoaderParityTests` compares the two implementations directly and
-    ///   fails if they part company.
+    /// It used to be what the loader did then: Catmull-Rom interpolation when
+    /// upsampling, AVAudioConverter's `Normal` algorithm at `.high` when downsampling.
+    /// Measured with tones, `Normal` from 48 to 16 kHz is 1.4 dB down at 6.4 kHz and
+    /// 6 dB down at 7.2 kHz, inside the band it is there to keep, and returns 8.4 kHz
+    /// at 7.6 kHz only 25 dB down; Catmull-Rom is described under ``balanced``. So a
+    /// model declaring ``auto`` got a tilted band in one direction and images in the
+    /// other, from two unrelated filters.
     ///
-    /// This is what any generator that constructs `AudioLoader` without naming a
-    /// method gets, which makes it the validated behaviour for every model ported
-    /// that way rather than a fallback.
+    /// The engine does not use the loader's own resampler: `AudioEngine.loadAudio`
+    /// decodes with the loader and converts with this, so a file and a buffer are
+    /// resampled by the same code whatever SwiftAudio version is resolved.
     case auto
 }
 
