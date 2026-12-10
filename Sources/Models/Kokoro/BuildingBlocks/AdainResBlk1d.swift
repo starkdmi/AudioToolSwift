@@ -37,12 +37,18 @@ class AdainResBlk1d: Module {
     if upsample == "none" {
       self._pool.wrappedValue = Identity()
     } else {
+      // The reference layer is `ConvTranspose1d(dimIn, dimIn, kernel_size: 3, stride: 2,
+      // groups: dimIn, padding: 1, output_padding: 1)`, which turns L frames into 2L.
+      // Without the output padding the transposed convolution stops at 2L - 1, and
+      // the frame it leaves out is the last one: frame 2L - 1 is the last input frame
+      // under the kernel's last tap, plus the bias.
       self._pool.wrappedValue = ConvWeighted(
         weightG: try KokoroWeights.require(weights, weightKeyPrefix + ".pool.weight_g"),
         weightV: try KokoroWeights.require(weights, weightKeyPrefix + ".pool.weight_v"),
         bias: try KokoroWeights.require(weights, weightKeyPrefix + ".pool.bias"),
         stride: 2,
         padding: 1,
+        outputPadding: 1,
         groups: dimIn
       )
     }
@@ -105,20 +111,25 @@ class AdainResBlk1d: Module {
     return x
   }
 
+  /// The reference's `pool`, on `[N, C, L]`: nothing in a block that keeps its length,
+  /// and in a block that upsamples, the depthwise transposed convolution that returns
+  /// `[N, C, 2L]`.
+  ///
+  /// Frame `n` of its output is the sum, over input frames `i` and kernel taps `k`
+  /// with `2 * i - 1 + k == n`, of `x[i] * weight[k]`, plus the bias. The result is
+  /// used as it comes. It used to be computed one frame short and padded back to 2L
+  /// with a zero in front, which delayed every frame of the residual path by one
+  /// against the shortcut it is added to, and replaced its last frame with nothing.
+  func pooled(_ x: MLXArray) -> MLXArray {
+    guard let pool = pool as? ConvWeighted else { return x }
+    return MLX.swappedAxes(pool(MLX.swappedAxes(x, 2, 1), conv: MLX.convTransposed1d), 2, 1)
+  }
+
   func residual(_ x: MLXArray, _ s: MLXArray) -> MLXArray {
     var x = norm1(x, s: s)
     x = actv(x)
 
-    x = MLX.swappedAxes(x, 2, 1)
-    if upsampleType != "none" {
-      if let idPool = pool as? Identity {
-        x = idPool(x)
-      } else if let convPool = pool as? ConvWeighted {
-        x = convPool(x, conv: MLX.convTransposed1d)
-      }
-      x = MLX.padded(x, widths: [IntOrPair([0, 0]), IntOrPair([1, 0]), IntOrPair([0, 0])])
-    }
-    x = MLX.swappedAxes(x, 2, 1)
+    x = pooled(x)
 
     x = MLX.swappedAxes(x, 2, 1)
     x = conv1(x, conv: MLX.conv1d)

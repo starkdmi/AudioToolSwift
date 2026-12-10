@@ -26,6 +26,27 @@ the top heading until it ships.
   repository on 0.0.6, so nothing here noticed; a package depending on this one
   resolves for itself and got 0.0.7. The requirement is now `exact: "0.0.6"`.
 
+- **Kokoro's learned upsampling was one frame late.** `AdainResBlk1d` doubles
+  the length of its residual path with a depthwise transposed convolution that
+  the reference declares with `output_padding=1`. The port ran it without the
+  output padding, which stops one frame short, and made up the length with a
+  zero in front. Every frame of the residual path was therefore one frame later
+  than the reference's, against a shortcut that was in the right place; the
+  first frame was zero and the real last frame was never computed. The block
+  upsamples in the F0 and energy predictors and in the decoder, so the pitch
+  contour moved with it as well as the waveform. The layer now runs with the
+  output padding and no pad, and is tested against the transposed convolution
+  written out as a sum.
+
+  Against PyTorch (`kokoro` 0.9.4) on ten sentences with the same phonemes,
+  voice and speed, the predicted F0 curve was off by a median 1.8 Hz and by up
+  to 217 Hz; it is now within 0.007 Hz at the median and 1.0 Hz at worst. The
+  log-mel distance of the audio falls from 4.4 dB to 0.7 dB, where two PyTorch
+  runs with different noise are 0.4 dB apart. PyTorch with its own pools given
+  the old layout reproduces the old port to the same 1 Hz, so the layout was
+  the whole difference. Checkpoints and API are unchanged; synthesized audio
+  changes.
+
 ### Changed
 
 - **`mlx-swift` is a range, not one minor.** Held to 0.29.x, this package could
