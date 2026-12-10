@@ -242,6 +242,44 @@ final class MLXOverlapTests: MLXTestCase {
         XCTAssertEqual(result.asArray(Float.self), audio.asArray(Float.self))
     }
 
+    /// Chunks of 400 at 25% advance by 300 and discard 50 at each edge. A length
+    /// that leaves between 50 and 100 samples after the last stride used to stop one
+    /// chunk early and keep zeros for the rest; 651...699 are those lengths, and the
+    /// sweep takes in the ones on either side.
+    func testDiscardEdgesIdentityAtEveryTailLength() async throws {
+        for length in 590...760 {
+            let samples = (0..<length).map { Float($0 + 1) }
+            let result = try await MLXOverlap.processWithChunking(
+                audio: MLXArray(samples),
+                chunkSamples: 400,
+                overlapRatio: 0.25,
+                strategy: .discardEdges
+            ) { $0 }
+            eval(result)
+            XCTAssertEqual(result.asArray(Float.self), samples, "length \(length)")
+        }
+    }
+
+    func testDiscardEdgesSplitReachesTheEndOfTheAudio() {
+        let chunkSamples = 400
+        let stride = 300
+        for length in [651, 675, 699, 951, 999] {
+            let samples = (0..<length).map { Float($0 + 1) }
+            let chunks = MLXOverlap.split(
+                audio: MLXArray(samples), chunkSamples: chunkSamples, stride: stride,
+                forDiscardEdges: true)
+            let result = MLXOverlap.reassembleDiscardEdges(
+                processedChunks: chunks,
+                chunkSamples: chunkSamples,
+                stride: stride,
+                giveUp: (chunkSamples - stride) / 2,
+                originalLength: length
+            )
+            eval(result)
+            XCTAssertEqual(result.asArray(Float.self), samples, "length \(length)")
+        }
+    }
+
     func testDualOutputHonorsEveryStrategy() async throws {
         let audio = MLXArray([Float](repeating: 1, count: 1000))
         for strategy in [OverlapStrategy.noOverlap, .overlapAdd, .triangular, .hann, .discardEdges] {

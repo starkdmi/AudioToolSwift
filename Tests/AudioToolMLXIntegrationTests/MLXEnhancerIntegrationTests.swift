@@ -191,6 +191,79 @@ struct MossFormer2ChunkingIntegrationTests {
     }
 }
 
+// MARK: - The end of the input
+
+/// The enhancers' chunk loops used to stop once `start + overlap` passed the end of
+/// the input, half an overlap too early: a length that left between 0.5 s and 1 s
+/// after the last 3 s stride came back with zeros for everything past the previous
+/// chunk's kept range, and the streamed output was short by as much.
+@Suite("Enhancer output reaches the end of the input", .tags(.integration))
+struct EnhancerTailIntegrationTests {
+
+    /// Harmonics of 140 Hz with a slow tremolo, and a little noise: nothing an
+    /// enhancer returns as exact zeros.
+    private func voiced(count: Int, sampleRate: Int) -> [Float] {
+        var state: UInt32 = 20_250
+        return (0..<count).map { index in
+            let t = Double(index) / Double(sampleRate)
+            var value = 0.0
+            for harmonic in 1...12 {
+                value += sin(2 * Double.pi * 140 * Double(harmonic) * t) / Double(harmonic)
+            }
+            value *= 0.25 * (1 + 0.5 * sin(2 * Double.pi * 3 * t))
+            state = state &* 1_664_525 &+ 1_013_904_223
+            let noise = Double(state >> 8) / 8_388_608 - 1
+            return Float(value + 0.01 * noise)
+        }
+    }
+
+    private func streamed(
+        _ stream: AsyncThrowingStream<AudioBuffer, Error>
+    ) async throws -> [Float] {
+        var samples: [Float] = []
+        for try await chunk in stream { samples.append(contentsOf: chunk.samples) }
+        return samples
+    }
+
+    @Test("FRCRN: 3.75 s ends in audio, and 0.5 s is processed at all", .enabledForMLX)
+    func testFRCRNTail() async throws {
+        let weights = try #require(TestConfig.frcrn16kWeights, "FRCRN weights not found in the sibling research checkout")
+        let provider = FRCRNSE16KProvider(weightsPath: weights)
+        try await provider.load()
+
+        // One 3 s stride and 0.75 s: the first chunk's kept range ends at 3.5 s.
+        let input = AudioBuffer(samples: voiced(count: 60_000, sampleRate: 16000), sampleRate: 16000, channels: 1)
+        let output = try await provider.process(input)
+        #expect(output.frameCount == 60_000)
+        #expect(output.samples[56_000...].contains { $0 != 0 }, "the last 0.25 s is zeros")
+        #expect(try await streamed(provider.processStream(input)).count == 60_000)
+
+        // Shorter than the 1 s overlap, which the loop never entered.
+        let short = AudioBuffer(samples: Array(input.samples.prefix(8_000)), sampleRate: 16000, channels: 1)
+        let shortOutput = try await provider.process(short)
+        #expect(shortOutput.frameCount == 8_000)
+        #expect(shortOutput.samples.contains { $0 != 0 }, "0.5 s came back as zeros")
+        #expect(try await streamed(provider.processStream(short)).count == 8_000)
+    }
+
+    @Test("MossFormer2 SE 48K: 6.75 s ends in audio", .enabledForMLX)
+    func testMossFormer2SETail() async throws {
+        let provider = MLXProviders.mossformer2SE48K()
+        try await provider.load()
+
+        // Two 3 s strides and 0.75 s: the second chunk's kept range ends at 6.5 s.
+        let input = AudioBuffer(samples: voiced(count: 324_000, sampleRate: 48000), sampleRate: 48000, channels: 1)
+        let output = try await provider.process(input)
+        #expect(output.frameCount == 324_000)
+        #expect(output.samples[312_000...].contains { $0 != 0 }, "the last 0.25 s is zeros")
+        #expect(try await streamed(provider.processStream(input)).count == 324_000)
+
+        let withBackground = try await provider.processWithBackground(input)
+        #expect(withBackground.enhanced.samples[312_000...].contains { $0 != 0 })
+        #expect(withBackground.background.samples[312_000...].contains { $0 != 0 })
+    }
+}
+
 // MARK: - Chunking Config Verification
 
 @Suite("Chunking Configuration Tests")

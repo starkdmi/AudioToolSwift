@@ -71,6 +71,25 @@ the top heading until it ships.
   seconds never showed it. `loadAudio` now reads through `loadBuffer`, which
   returns the same single channel without that step.
 
+- **FRCRN and MossFormer2 SE 48K could end in silence.** Both run 4 s chunks
+  every 3 s and keep the middle of each, discarding 0.5 s at either edge. The
+  loop that feeds them stopped once a chunk would start within 1 s of the end
+  of the input, but the chunk before it stops contributing 0.5 s after that
+  start. An input whose length left between 0.5 s and 1 s after the last 3 s
+  stride - one length in six - therefore came back with zeros from there to
+  the end, up to 0.5 s of them, from `process`, from `processWithBackground`
+  and from the streamed output, which was short by as much. MossFormer2 SE is
+  affected above 4 s, where it starts chunking, and FRCRN at every length; an
+  FRCRN input shorter than 1 s was not processed at all, so `process` returned
+  silence and the stream nothing. `MLXOverlap`'s discard-edges helpers used the
+  same rule after their first chunk.
+
+  The rule is now one function, `ChunkingConfig.discardEdgesNeedsChunk`, and
+  chunks continue until the kept ranges reach the end. With the models
+  themselves, 3.75 s through FRCRN and 6.75 s through MossFormer2 SE ended in
+  0.25 s of zeros and now end in audio, and 0.5 s through FRCRN is no longer
+  silence. Every other length gets the chunks it got before.
+
 ### Changed
 
 - **Resampling is band-limited by default.** `ResamplingQuality` gains
