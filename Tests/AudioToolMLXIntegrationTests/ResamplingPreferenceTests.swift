@@ -11,15 +11,12 @@ import AudioToolCore
 
 /// Which resampler each model wants at the facade's edge.
 ///
-/// `preferredResamplingQuality` defaults to `.balanced` - cubic interpolation, no
-/// anti-aliasing - which is what the facade always did before the seam existed. That
-/// default is deliberately unchanged, so a provider nobody has checked against its
-/// reference keeps its current output rather than silently acquiring new behaviour.
+/// `preferredResamplingQuality` defaults to `.kaiserBest`, a band-limited sinc, which
+/// is what a provider gets when nobody has checked it against its reference.
 ///
-/// The consequence is that declaring nothing is indistinguishable from having audited
-/// and chosen cubic. For the models whose references *have* been read, this pins the
-/// answer, so dropping a declaration shows up here instead of as a quiet change in
-/// output the next time someone runs the benchmarks.
+/// For the models whose references *have* been read, this pins the answer, so
+/// dropping a declaration shows up here instead of as a quiet change in output the
+/// next time someone runs the benchmarks.
 ///
 /// Not an `IntegrationTestCase`: constructing a provider does not load weights.
 final class ResamplingPreferenceTests: XCTestCase {

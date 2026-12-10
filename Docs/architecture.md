@@ -62,7 +62,9 @@ as one forces callers to unwrap a first element that has no meaning.
 facade's job, and doing it there means a chain of five stages converts once
 instead of five times. `preferredResamplingQuality` is part of that contract: it
 records the resampler each model was validated against, so it is a correctness
-setting rather than a speed dial.
+setting rather than a speed dial. A provider that declares nothing gets
+`.kaiserBest`, a band-limited sinc, which is also what `resampled(to:)` uses
+when no quality is named.
 
 ## Providers
 

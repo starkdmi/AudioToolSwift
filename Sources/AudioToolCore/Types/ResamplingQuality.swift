@@ -69,10 +69,14 @@ public enum ResamplingQuality: Sendable {
     case fast
     /// Cubic interpolation - Catmull-Rom.
     ///
-    /// Excellent for upsampling and for rate changes on band-limited material. Pure
-    /// interpolation with no anti-aliasing stage, so on a downsample it folds content
-    /// above the new Nyquist back into the band. The "~84 dB SNR" figure carried over
-    /// from AudioUtils describes the interpolator, not downsampling.
+    /// Interpolation with no filter. On a downsample it folds content above the new
+    /// Nyquist frequency back into the band at the level it had. On an upsample it
+    /// rolls off the top of the band - 0.5 dB at half the source Nyquist frequency,
+    /// 2.9 dB at 80% of it - and leaves an image of everything it passes above that
+    /// frequency, 8 dB below the tone at 80%. It is close to the others only on
+    /// material that stays well under both Nyquist frequencies. The "~84 dB SNR"
+    /// figure carried over from AudioUtils describes the interpolator, not
+    /// downsampling.
     case balanced
     /// AVAudioConverter with the Mastering algorithm at maximum quality.
     ///
@@ -80,6 +84,21 @@ public enum ResamplingQuality: Sendable {
     /// USS generators. Not bit-identical to soxr, scipy or torchaudio - the nearest
     /// analogue available on the platform, and not automatically the right one.
     case high
+    /// A band-limited sinc: resampy's `kaiser_best` design, in SwiftAudio's polyphase
+    /// engine. The default.
+    ///
+    /// Whichever way the rate moves, content above the lower of the two Nyquist
+    /// frequencies is removed - aliases and images measure 128 dB down or more - and
+    /// what is below 0.85 of that frequency passes unchanged. Above it the response
+    /// falls: 2.2 dB down at 0.90, 5.9 dB at 0.917. Adds no delay.
+    ///
+    /// It is computed on the CPU in `Double`, so the same input gives the same output
+    /// on every OS release, which ``high`` cannot promise.
+    ///
+    /// This is the choice for a model whose reference resampler has not been
+    /// reproduced: a correct resampler with a published design, not a match for any
+    /// one pipeline's.
+    case kaiserBest
     /// What `AudioLoader` does when nothing asks for anything else: cubic when
     /// upsampling, AVAudioConverter `Normal` when downsampling.
     ///

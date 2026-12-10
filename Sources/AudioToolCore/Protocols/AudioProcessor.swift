@@ -43,26 +43,26 @@ public protocol AudioProcessor: Sendable {
     /// setting, not a speed/quality dial. A provider that reproduces a reference
     /// pipeline should say so here rather than leaving the caller to guess.
     ///
-    /// Defaults to ``ResamplingQuality/balanced``.
+    /// Defaults to ``ResamplingQuality/kaiserBest``.
     var preferredResamplingQuality: ResamplingQuality { get }
 }
 
 public extension AudioProcessor {
-    /// Matches the historical facade behaviour, so a provider that has not been
-    /// checked against its reference implementation keeps its current output.
+    /// A band-limited sinc, for a provider that names no resampler of its own.
     ///
-    /// Still ``ResamplingQuality/balanced``, but it is probably the wrong default and
-    /// is kept only because changing it would move providers nobody has audited - the
-    /// CoreML enhancer, the FluidAudio and Apple backends.
+    /// The providers that inherit this are the ones whose reference resampler has not
+    /// been reproduced: the FluidAudio providers, the CoreML enhancer and Apple
+    /// Speech. All of them run at 16 kHz, so for them the edge conversion is almost
+    /// always a downsample.
     ///
-    /// ``ResamplingQuality/auto`` is the better candidate: it is what `AudioLoader`
-    /// does when a caller names nothing, so it is what every model ported through the
-    /// loader was validated with, and SwiftAudio picked its downsampling settings to
-    /// match FluidAudio/pyannote training data specifically. The difference from
-    /// ``ResamplingQuality/balanced`` is confined to downsampling, where `balanced`
-    /// has no anti-aliasing stage at all. Worth switching once the unaudited
-    /// providers have been measured - not before.
-    var preferredResamplingQuality: ResamplingQuality { .balanced }
+    /// The default used to be ``ResamplingQuality/balanced``, which is interpolation
+    /// with no filter. Taking 48 kHz audio to one of those models was then a
+    /// decimation by three: everything between 8 and 24 kHz landed in the band at the
+    /// level it had, on top of the speech. Every reference resampler named in
+    /// ``ResamplingQuality`` is band-limited, so that was not a behaviour any of them
+    /// would reproduce. What this default does not settle is which band-limited
+    /// resampler each of those models saw; a provider that knows declares it.
+    var preferredResamplingQuality: ResamplingQuality { .kaiserBest }
 }
 
 // MARK: - Audio Transform
