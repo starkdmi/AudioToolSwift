@@ -158,10 +158,11 @@ the top heading until it ships.
   described above. `.auto` is now the filter of `.kaiserBest` whichever way the
   rate moves.
 
-  MossFormer2 SE 48K, FRCRN and Demucs declare `.auto`, so their input changes
-  when the caller's audio is at another rate. So does the audio the FluidAudio
-  speaker-embedding and Sortformer identification paths resample for
-  themselves.
+  Demucs declares `.auto`, so its input changes when the caller's audio is at
+  another rate, and so does the audio the FluidAudio speaker-embedding and
+  Sortformer identification paths resample for themselves. MossFormer2 SE 48K
+  and FRCRN declared it as well and are measured with it here; an entry below
+  moves them to the resampler of their own pipeline.
 
   Measured on the models the same way as the default. MossFormer2 SE 48K on
   four clips moves from 30-36 dB to 39-70 dB against soxr-fed output and is 5
@@ -205,6 +206,47 @@ the top heading until it ships.
   MossFormer2 SE pipeline when a file is not at the model's rate, so the
   command-line tools now feed a model what the engine has fed it since the
   entry above. `AudioEngine.loadAudio` does not use it.
+
+- **MossFormer2 SE 48K, FRCRN and MossFormerGAN are fed through the resampler
+  their own pipeline uses.** All three come from ClearerVoice-Studio, which
+  converts every input with `librosa.resample` at its default: soxr's HQ preset
+  in the librosa it pins. The table in `ResamplingQuality` gave
+  `scipy.signal.resample` for MossFormer2 SE and no resampler for FRCRN; the
+  released pipeline uses neither. MossFormerGAN declared nothing and took the
+  default.
+
+  `ResamplingQuality` gains `.soxrHQSpecification` for this, and the three
+  providers declare it. It is a Kaiser-windowed sinc built from the passband,
+  stopband and precision soxr publishes for HQ - SwiftAudio's
+  `ResamplerDesign.soxrHQSpecification`, not soxr's code - so it approximates
+  soxr: 54 to 89 dB from it over whole speech clips, where `.kaiserBest` is 37
+  to 44 dB at the median. It is flat to 0.90 of the lower Nyquist frequency,
+  where `.kaiserBest` is 2.2 dB down, and takes about 40 ms for 30 s of audio,
+  twice as long.
+
+  Measured as the SNR of a model's output against its output for the same clip
+  resampled by soxr HQ itself:
+
+  | | `.kaiserBest`, before | `.soxrHQSpecification`, now | `.high` |
+  |---|---|---|---|
+  | FRCRN, six clips | 16-36 dB | 50-74 dB | 13-35 dB |
+  | MossFormerGAN, six clips | 18-36 dB | 50-63 dB | 9-34 dB |
+  | MossFormer2 SE 48K, four clips | 39-72 dB | 61-75 dB | 41-67 dB |
+
+  Two runs of MossFormer2 SE on one input are themselves 60-77 dB apart, so
+  its row is at what the model repeats. Of the sixteen cases, the new filter is
+  the closest of the three in fifteen; in the other, the three are within that
+  repeatability of each other.
+
+  Not changed: audio returned at the caller's rate still goes back through the
+  default, where ClearerVoice-Studio uses librosa again. `audio-tool` reads
+  files at the model's rate with SwiftAudio's loader, so it does not pass
+  through a provider's declaration. MossFormer2 SR and SS, from the same
+  project, keep `.high`, and Demucs keeps `.auto`; none of those was measured
+  with another resampler.
+
+  A new case is a source break for code that switches over `ResamplingQuality`
+  exhaustively.
 
 - **`mlx-swift` is a range, not one minor.** Held to 0.29.x, this package could
   not be resolved next to anything that needs a newer MLX. It now accepts

@@ -120,12 +120,15 @@ private func resampleChannel(
         // reasoning that upsampling has nothing to alias; it has images instead, and
         // an interpolator's passband is not flat.
         return resampleBandLimited(samples, fromRate: fromRate, toRate: toRate,
-                                   expectedLength: expectedLength)
+                                   design: .kaiserBest, expectedLength: expectedLength)
+    case .soxrHQSpecification:
+        return resampleBandLimited(samples, fromRate: fromRate, toRate: toRate,
+                                   design: .soxrHQSpecification, expectedLength: expectedLength)
     }
 }
 
-/// SwiftAudio's polyphase resampler with the `kaiserBest` design, sized like every
-/// other conversion here.
+/// SwiftAudio's polyphase resampler with the given design, sized like every other
+/// conversion here.
 ///
 /// The engine returns one frame for every output instant inside the input,
 /// `ceil(count * toRate / fromRate)`. This package sizes a conversion by
@@ -136,9 +139,10 @@ private func resampleBandLimited(
     _ samples: [Float],
     fromRate: Int,
     toRate: Int,
+    design: ResamplerDesign,
     expectedLength: Int
 ) -> [Float] {
-    var resampled = resamplePolyphase(samples, fromRate: fromRate, toRate: toRate, design: .kaiserBest)
+    var resampled = resamplePolyphase(samples, fromRate: fromRate, toRate: toRate, design: design)
     if resampled.count > expectedLength {
         resampled.removeLast(resampled.count - expectedLength)
     } else if resampled.count < expectedLength {

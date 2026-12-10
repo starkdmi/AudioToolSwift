@@ -51,9 +51,8 @@ public extension AudioProcessor {
     /// A band-limited sinc, for a provider that names no resampler of its own.
     ///
     /// The providers that inherit this are the ones whose reference resampler has not
-    /// been reproduced: the FluidAudio providers, the CoreML enhancer and Apple
-    /// Speech. All of them run at 16 kHz, so for them the edge conversion is almost
-    /// always a downsample.
+    /// been reproduced: the FluidAudio providers and Apple Speech. All of them run at
+    /// 16 kHz, so for them the edge conversion is almost always a downsample.
     ///
     /// The default used to be ``ResamplingQuality/balanced``, which is interpolation
     /// with no filter. Taking 48 kHz audio to one of those models was then a

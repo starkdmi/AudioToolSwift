@@ -16,23 +16,33 @@ import Foundation
 ///   signal-processing grounds; changing which resampler feeds a model changes that
 ///   model's output, and needs measuring against the reference.
 ///
-///   The references have been read. They do not agree with each other, and the
-///   deciding evidence is the *Swift* port in each case - that is the thing that was
-///   validated against Python, kaldi filters, FFT conventions and the rest:
+///   Two things decide a provider's setting. Where a model's released pipeline has
+///   been read and its resampler reproduced and measured here, that resampler is the
+///   setting. Otherwise it is whatever the Swift port was validated behind, because
+///   that port is the thing that was compared against Python:
 ///
-///   | Model            | Python reference          | Swift generator asks for      |
-///   | ---------------- | ------------------------- | ----------------------------- |
-///   | MossFormer2 SE   | `scipy.signal.resample`   | `AudioLoader` default: `.auto` |
-///   | MossFormer2 SR   | `librosa.resample`        | Mastering / `.max`            |
-///   | MossFormer2 SS   | -                         | Mastering / `.max`            |
-///   | Demucs           | `torchaudio` Resample     | `AudioLoader` default: `.auto` |
-///   | FRCRN            | none - 16 kHz in          | `AudioLoader` default: `.auto` |
-///   | USS              | `librosa.load`            | Mastering / `.max`            |
-///   | Chatterbox       | -                         | no resampling at all          |
+///   | Model            | Reference pipeline resamples with | Setting                   |
+///   | ---------------- | --------------------------------- | ------------------------- |
+///   | MossFormer2 SE   | `librosa.resample`, soxr HQ       | ``soxrHQSpecification``   |
+///   | FRCRN            | `librosa.resample`, soxr HQ       | ``soxrHQSpecification``   |
+///   | MossFormerGAN    | `librosa.resample`, soxr HQ       | ``soxrHQSpecification``   |
+///   | MossFormer2 SR   | `librosa.resample`                | ``high``, the port's      |
+///   | MossFormer2 SS   | -                                 | ``high``, the port's      |
+///   | Demucs           | `torchaudio` Resample             | ``auto``, the port's      |
+///   | USS              | `librosa.load`                    | ``high``, the port's      |
+///   | Chatterbox       | librosa, and torchaudio in S3Gen  | resamples for itself      |
 ///
-///   Two settings, not one, and the split does not follow "which is better". A model
-///   whose generator names Mastering gets ``high``; a model whose generator leaves
-///   `AudioLoader` alone gets ``auto``, a band-limited sinc in both directions.
+///   The first three are the enhancers of ClearerVoice-Studio, whose `audioread`
+///   converts every input with `librosa.resample` at its default, soxr's HQ preset
+///   from librosa 0.10, the version that project pins. An earlier version of this
+///   table gave `scipy.signal.resample` for MossFormer2 SE and no resampler for
+///   FRCRN; the released pipeline uses neither. Their outputs were measured with
+///   each candidate: see ``soxrHQSpecification``.
+///
+///   For the rest, a port that names Mastering gets ``high`` and a port that left
+///   SwiftAudio's `AudioLoader` alone gets ``auto``, a band-limited sinc in both
+///   directions. Moving one of them to its reference's resampler is a change to that
+///   model's input like any other, and wants the same measurement first.
 ///
 ///   ``auto`` used to copy what the loader did at the time: Catmull-Rom interpolation
 ///   upward and AVAudioConverter `Normal` downward. Neither leaves the band alone,
@@ -42,11 +52,11 @@ import Foundation
 ///
 ///   The trap this table exists to close: every Python reference that resamples is
 ///   band-limited, so it is tempting to conclude they all want the best band-limited
-///   option the platform offers. They do not. `scipy`'s FFT method, `torchaudio`'s
-///   windowed sinc, librosa's soxr and AVAudioConverter's two algorithms are five
+///   option the platform offers. They do not. `torchaudio`'s windowed sinc, librosa's
+///   soxr, resampy's `kaiser_best` and AVAudioConverter's two algorithms are five
 ///   different filters differing in transition band, stopband and phase, and a
 ///   separator's output is sensitive enough to input perturbation that the difference
-///   survives to the result. Reproducing the port beats approximating the paper.
+///   survives to the result.
 ///
 ///   For scale, on a 48 -> 16 kHz downsample of a signal carrying content to 22 kHz:
 ///
@@ -100,14 +110,33 @@ public enum ResamplingQuality: Sendable {
     /// reproduced: a correct resampler with a published design, not a match for any
     /// one pipeline's.
     case kaiserBest
+    /// A band-limited sinc built from the specification soxr publishes for its HQ
+    /// preset: passband to 0.913 of the lower Nyquist frequency, stopband from 1.0,
+    /// 126 dB of rejection. For a model whose pipeline resamples with
+    /// `librosa.resample` or `librosa.load`, which use that preset by default from
+    /// librosa 0.10.
+    ///
+    /// It is SwiftAudio's `ResamplerDesign.soxrHQSpecification` in the polyphase
+    /// engine, a design of this project's from the published figures and not soxr's
+    /// code. soxr is not one Kaiser-windowed sinc, so this approximates it: 54 to
+    /// 89 dB from soxr HQ over whole speech clips, where ``kaiserBest`` is 37 to
+    /// 44 dB at the median. The difference from ``kaiserBest`` is the top of the
+    /// band: this one is flat to 0.90 of the lower Nyquist frequency and 3 dB down at
+    /// 0.95, where ``kaiserBest`` is 2.2 dB down at 0.90. It costs about twice the
+    /// time, some 40 ms for 30 s of audio on an M1 Pro.
+    ///
+    /// Declared by MossFormer2 SE 48K, FRCRN and MossFormerGAN. Measured as the SNR
+    /// of each model's output against its output for the same clip resampled by soxr
+    /// HQ itself, over sixteen model and clip pairs: 50 to 75 dB with this, 16 to
+    /// 72 dB with ``kaiserBest`` and 9 to 67 dB with ``high``.
+    case soxrHQSpecification
     /// For a model whose port left the choice of resampler to SwiftAudio's
     /// `AudioLoader`: a band-limited sinc in both directions, the same filter as
     /// ``kaiserBest``.
     ///
-    /// The providers that declare it as their preference - MossFormer2 SE 48K, FRCRN
-    /// and Demucs - do so because their generators build the loader without naming a
-    /// method. It is a separate case from ``kaiserBest`` so that the declaration keeps
-    /// saying where the choice came from.
+    /// Demucs declares it as its preference, because its generator builds the loader
+    /// without naming a method. It is a separate case from ``kaiserBest`` so that the
+    /// declaration keeps saying where the choice came from.
     ///
     /// It used to be what the loader did then: Catmull-Rom interpolation when
     /// upsampling, AVAudioConverter's `Normal` algorithm at `.high` when downsampling.

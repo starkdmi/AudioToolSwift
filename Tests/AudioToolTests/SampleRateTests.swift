@@ -212,7 +212,7 @@ struct InterleavedResamplingTests {
         )
         let expected = Int((Double(input.frameCount) * 16000 / 48000).rounded())
 
-        for quality in [ResamplingQuality.fast, .balanced, .high, .kaiserBest, .auto] {
+        for quality in [ResamplingQuality.fast, .balanced, .high, .kaiserBest, .soxrHQSpecification, .auto] {
             let output = try input.resampled(to: 16000, quality: quality)
             #expect(output.frameCount == expected,
                     "\(quality) returned \(output.frameCount), expected \(expected)")
@@ -744,6 +744,40 @@ struct DefaultResamplingTests {
         let output = try input.resampled(to: 48000)
         #expect(abs(level(of: output, at: 6400) - unchanged) < 0.01)
         #expect(level(of: output, at: 9600) < unchanged - 100)
+    }
+
+    // MARK: The soxr HQ specification
+
+    /// What separates `.soxrHQSpecification` from the default is the top of the band.
+    /// 7.2 kHz is 90% of the way to the Nyquist frequency of 16 kHz audio: this
+    /// design passes it unchanged, the default 2.2 dB down. At 95% it is 3 dB down
+    /// itself, half way through its transition band.
+    @Test("The soxr HQ specification keeps the band to 90% of the Nyquist frequency",
+          arguments: [(48000, 16000), (16000, 48000)])
+    func soxrSpecificationPassband(from: Int, to: Int) throws {
+        let high = tone(7200, sampleRate: from)
+        let specification = try high.resampled(to: to, quality: .soxrHQSpecification)
+        #expect(abs(level(of: specification, at: 7200) - unchanged) < 0.01)
+        let kaiserBest = try high.resampled(to: to, quality: .kaiserBest)
+        #expect(level(of: kaiserBest, at: 7200) < unchanged - 2)
+
+        let edge = try tone(7600, sampleRate: from).resampled(to: to, quality: .soxrHQSpecification)
+        #expect(abs(level(of: edge, at: 7600) - (unchanged - 3.1)) < 0.5)
+
+        let low = try tone(1000, sampleRate: from).resampled(to: to, quality: .soxrHQSpecification)
+        #expect(abs(level(of: low, at: 1000) - unchanged) < 0.01)
+    }
+
+    /// 9 kHz does not exist at 16 kHz and would come back at 7 kHz; a 7 kHz tone
+    /// raised to 48 kHz would leave its image at 9 kHz.
+    @Test("The soxr HQ specification removes what the lower rate cannot hold")
+    func soxrSpecificationStopband() throws {
+        let down = try tone(9000, sampleRate: 48000).resampled(to: 16000, quality: .soxrHQSpecification)
+        #expect(level(of: down, at: 7000) < unchanged - 100)
+
+        let up = try tone(7000, sampleRate: 16000).resampled(to: 48000, quality: .soxrHQSpecification)
+        #expect(abs(level(of: up, at: 7000) - unchanged) < 0.01)
+        #expect(level(of: up, at: 9000) < unchanged - 100)
     }
 
     /// A conversion that moved audio in time would misalign it with everything derived
