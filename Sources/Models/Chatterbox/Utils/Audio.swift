@@ -6,16 +6,37 @@ import MLX
 
 /// Resample with `scipy.signal.resample_poly`'s own filter.
 ///
-/// For call sites whose reference is scipy. `S3Gen.embed_ref` resamples with exactly
-/// this on the Python side, so reproducing it there is correctness, not inertia.
+/// For a call site whose reference is scipy. None of the reference's conditioning
+/// path is: PyTorch Chatterbox resamples with librosa in `prepare_conditionals` and
+/// with torchaudio in `S3Gen.embed_ref`, for which see
+/// ``resampleAudioTorchaudio(_:origSR:targetSR:)``. What is left on this filter is
+/// the voice encoder's own conversion to 16 kHz, which the provider never reaches
+/// because it hands the encoder 16 kHz audio.
 ///
 /// It is not a good filter: the cutoff sits at Nyquist, where a lowpass is only
 /// -6 dB, and 61 taps give it no room to reach stopband. Measured alias rejection is
-/// -20.9 dB against -55.8 dB for ``resampleAudioKaiserBest(_:origSR:targetSR:)``, and
-/// the S3 tokenizer resolves that 35 dB into different speech tokens. Everywhere the
-/// reference is not scipy, prefer the other one.
+/// -20.9 dB against -55.8 dB for ``resampleAudioKaiserBest(_:origSR:targetSR:)``.
 public func resampleAudioPolyphase(_ audio: MLXArray, origSR: Int, targetSR: Int) -> MLXArray {
     resampleAudio(audio, origSR: origSR, targetSR: targetSR, design: .scipyDefault)
+}
+
+/// Resample as `torchaudio.transforms.Resample(origSR, targetSR)` does with its
+/// defaults: a Hann-windowed sinc of width 6 with a rolloff of 0.99.
+///
+/// The resampler of `S3Gen.embed_ref` in PyTorch Chatterbox, whose `get_resampler`
+/// returns exactly that transform. It is a short filter that starts to roll off
+/// early, and a model conditioned on its output expects that band, so this is here
+/// to match it and not because it is the better filter. See
+/// `AudioUtils.resampleTorchaudio` for what is reproduced and how closely.
+public func resampleAudioTorchaudio(_ audio: MLXArray, origSR: Int, targetSR: Int) -> MLXArray {
+    if origSR == targetSR {
+        return audio
+    }
+    let samples = audio.asArray(Float.self)
+    if samples.isEmpty {
+        return audio
+    }
+    return MLXArray(resampleTorchaudio(samples, fromRate: origSR, toRate: targetSR))
 }
 
 /// Resample with a band-limited sinc designed for -120 dB stopband.
