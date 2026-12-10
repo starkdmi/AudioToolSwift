@@ -214,9 +214,10 @@ public actor AudioEngine {
     
     /// Load audio from file
     ///
-    /// Decodes with SwiftAudio (AudioUtils), which returns one channel, and converts
-    /// the rate with this package's own resampler at ``ResamplingQuality/auto``, so a
-    /// file loaded at a rate and a buffer resampled to it are the same samples.
+    /// Decodes with SwiftAudio (AudioUtils), which returns one channel - the mean of
+    /// the file's channels - and converts the rate with this package's own resampler
+    /// at ``ResamplingQuality/auto``, so a file loaded at a rate and a buffer
+    /// resampled to it are the same samples.
     /// Supports WAV, CAF, MP3, M4A, and other formats supported by AVFoundation.
     ///
     /// - Parameters:
@@ -229,9 +230,9 @@ public actor AudioEngine {
         }
         
         // The loader decodes and nothing more. Its own resampling is left out so that
-        // there is one resampler here and not two to keep in step: SwiftAudio 1.5.0's
-        // default interpolates upward and, downward, runs a converter that reads the
-        // start of the file as what follows its end.
+        // there is one resampler here and not two to keep in step. From SwiftAudio
+        // 1.6.0 the loader's default is the same filter as `.auto`, but it rounds the
+        // frame count up where `resampled(to:)` rounds to nearest.
         let loader = AudioLoader(config: AudioLoader.Configuration(
             targetSampleRate: 48000,  // Ignored when resamplingMethod is .none
             maxDuration: 3600.0,  // 1 hour max
@@ -241,10 +242,7 @@ public actor AudioEngine {
         
         let decoded: AudioToolCore.AudioBuffer
         do {
-            // `loadBuffer`, not `loadMonoBuffer`. Both return one channel, and in
-            // SwiftAudio 1.5.0 the second takes a mono buffer for interleaved stereo
-            // at some lengths - about one in twelve at 44.1 and 48 kHz - and returns
-            // every pair of frames averaged into one: half the audio.
+            // One channel: the loader mixes a file with more down to their mean.
             let audioData = try loader.loadBuffer(from: url)
             decoded = AudioToolCore.AudioBuffer(
                 samples: audioData.samples,

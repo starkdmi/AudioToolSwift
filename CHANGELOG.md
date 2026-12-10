@@ -166,8 +166,26 @@ the top heading until it ships.
 
   `AudioLoaderParityTests`, which held `.auto` to the loader's output, is
   removed with the reason for it. `audio-tool`, `audio-tool-bench` and the
-  vendored MossFormer2 SE pipeline still read files through the loader's own
-  resampler, and change when the SwiftAudio requirement does.
+  vendored MossFormer2 SE pipeline read files through the loader's own
+  resampler, which the SwiftAudio requirement below changes in the same way.
+
+- **SwiftAudio 1.6.0 is required**, up from 1.5.0, still as an exact version.
+  It adds the resamplers the two entries after this one use, and it changes
+  what its file loader returns, which reaches this package in two ways.
+
+  A file with more than one channel is now mixed down to the mean of its
+  channels. 1.5.0 returned the first channel and dropped the rest, so
+  `AudioEngine.loadAudio`, `audio-tool` and `audio-tool-bench` read only the
+  left channel of a stereo file.
+
+  The loader's default resampler is now the `kaiser_best` filter in both
+  directions, the one `.auto` uses here. It was Catmull-Rom interpolation
+  upward and AVAudioConverter's `Normal` algorithm downward, with the
+  converter reading the start of the file as what follows its end. That is the
+  resampler behind `audio-tool`, `audio-tool-bench` and the vendored
+  MossFormer2 SE pipeline when a file is not at the model's rate, so the
+  command-line tools now feed a model what the engine has fed it since the
+  entry above. `AudioEngine.loadAudio` does not use it.
 
 - **`mlx-swift` is a range, not one minor.** Held to 0.29.x, this package could
   not be resolved next to anything that needs a newer MLX. It now accepts
