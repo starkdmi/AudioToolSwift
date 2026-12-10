@@ -61,6 +61,16 @@ the top heading until it ships.
   windows that 96 ms rarely changes, and the cosine between old and new is
   0.9994 for a 17.5 s clip and 0.980 for a 3 s one.
 
+- **`AudioEngine.loadAudio` returned half of some files.** It read through
+  SwiftAudio's `loadMonoBuffer`, which in 1.5.0 decides whether its buffer is
+  already mono by comparing the sample count with `Int(duration * sampleRate)`.
+  In `Double` that product lands below the count for about 8% of lengths at
+  22.05, 24, 44.1 and 48 kHz and 1% at 8, 16 and 32 kHz; for those the buffer
+  was taken for interleaved stereo and adjacent frames were averaged in pairs,
+  so the caller got half the audio at the unchanged rate. A whole number of
+  seconds never showed it. `loadAudio` now reads through `loadBuffer`, which
+  returns the same single channel without that step.
+
 ### Changed
 
 - **`mlx-swift` is a range, not one minor.** Held to 0.29.x, this package could

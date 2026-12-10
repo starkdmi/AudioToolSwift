@@ -248,7 +248,11 @@ public actor AudioEngine {
         let loader = AudioLoader(config: config)
         
         do {
-            let audioData = try loader.loadMonoBuffer(from: url)
+            // `loadBuffer`, not `loadMonoBuffer`. Both return one channel, and in
+            // SwiftAudio 1.5.0 the second takes a mono buffer for interleaved stereo
+            // at some lengths - about one in twelve at 44.1 and 48 kHz - and returns
+            // every pair of frames averaged into one: half the audio.
+            let audioData = try loader.loadBuffer(from: url)
             return AudioToolCore.AudioBuffer(
                 samples: audioData.samples,
                 sampleRate: audioData.sampleRate,
