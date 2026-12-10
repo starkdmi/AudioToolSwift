@@ -75,7 +75,9 @@ public struct MLXOverlap {
     
     /// Split audio into overlapping chunks
     /// Returns array of chunks, each of size chunkSamples (zero-padded if needed)
-    /// Note: For discard-edges, Python uses: while current_idx + chunk_samples <= total_length + stride
+    ///
+    /// With `forDiscardEdges`, chunks stop once the kept ranges reach the end of the
+    /// audio: see ``AudioToolCore/ChunkingConfig/discardEdgesNeedsChunk(at:totalLength:chunkSamples:strideSamples:)``.
     public static func split(
         audio: MLXArray,
         chunkSamples: Int,
@@ -89,7 +91,14 @@ public struct MLXOverlap {
         var currentIdx = 0
         
         // Different loop conditions for different strategies
-        while forDiscardEdges ? (currentIdx + chunkSamples <= totalLength + stride) : (currentIdx < totalLength) {
+        func needsChunk(at start: Int) -> Bool {
+            guard forDiscardEdges else { return start < totalLength }
+            return ChunkingConfig.discardEdgesNeedsChunk(
+                at: start, totalLength: totalLength,
+                chunkSamples: chunkSamples, strideSamples: stride
+            )
+        }
+        while needsChunk(at: currentIdx) {
             let endIdx = min(currentIdx + chunkSamples, totalLength)
             
             // Extract chunk using MLX slicing
@@ -418,10 +427,13 @@ public struct MLXOverlap {
         stride: Int,
         strategy: OverlapStrategy
     ) -> Bool {
-        guard startIdx > 0 else { return totalLength > 0 }
         if strategy == .discardEdges {
-            return startIdx + chunkSamples <= totalLength + stride
+            return ChunkingConfig.discardEdgesNeedsChunk(
+                at: startIdx, totalLength: totalLength,
+                chunkSamples: chunkSamples, strideSamples: stride
+            )
         }
+        guard startIdx > 0 else { return totalLength > 0 }
         return startIdx < totalLength
     }
 

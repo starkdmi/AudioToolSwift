@@ -138,8 +138,100 @@ struct AudioChunkingTests {
         }
     }
     
+    // MARK: - Discard-edges chunk loop
+
+    /// The loop the MLX enhancers run: chunks every `stride` samples for as long as
+    /// ``ChunkingConfig/discardEdgesNeedsChunk(at:totalLength:chunkSamples:strideSamples:)``
+    /// asks for one, each keeping its middle. Returns how many chunks wrote each
+    /// output sample, and the chunk starts.
+    private func discardEdgesCoverage(
+        length: Int, chunk: Int, stride: Int
+    ) -> (writes: [Int], starts: [Int]) {
+        let giveUp = (chunk - stride) / 2
+        var writes = [Int](repeating: 0, count: length)
+        var starts: [Int] = []
+        var start = 0
+        while ChunkingConfig.discardEdgesNeedsChunk(
+            at: start, totalLength: length, chunkSamples: chunk, strideSamples: stride
+        ) {
+            let from = start == 0 ? 0 : start + giveUp
+            let to = min(start + chunk - giveUp, length)
+            for index in from..<max(from, to) { writes[index] += 1 }
+            starts.append(start)
+            start += stride
+        }
+        return (writes, starts)
+    }
+
+    /// Chunk and stride pairs: the enhancers' 4 s at 25% scaled down, an odd overlap,
+    /// a 50% overlap and none.
+    private static let chunkLayouts = [(400, 300), (401, 300), (400, 200), (300, 300)]
+
+    @Test("Every sample of every length is written by the discard-edges loop")
+    func discardEdgesLoopCoversEveryLength() {
+        for (chunk, stride) in Self.chunkLayouts {
+            for length in 1...(4 * chunk) {
+                let coverage = discardEdgesCoverage(length: length, chunk: chunk, stride: stride)
+                let unwritten = coverage.writes.firstIndex(of: 0)
+                #expect(unwritten == nil,
+                        "\(chunk)/\(stride): sample \(unwritten ?? -1) of \(length) is never written")
+            }
+        }
+    }
+
+    /// The rule asks for the chunks that are needed and no others: the last one
+    /// requested still has a sample of its own to contribute.
+    @Test("The discard-edges loop stops at the first chunk with nothing to add")
+    func discardEdgesLoopRequestsNoIdleChunk() {
+        for (chunk, stride) in Self.chunkLayouts {
+            let giveUp = (chunk - stride) / 2
+            for length in 1...(4 * chunk) {
+                let starts = discardEdgesCoverage(length: length, chunk: chunk, stride: stride).starts
+                let last = starts[starts.count - 1]
+                #expect(last == 0 || last + giveUp < length,
+                        "\(chunk)/\(stride): the chunk at \(last) adds nothing to \(length) samples")
+                if starts.count > 1 {
+                    let previousEnd = last - stride + chunk - giveUp
+                    #expect(previousEnd < length,
+                            "\(chunk)/\(stride): \(length) samples were complete before the chunk at \(last)")
+                }
+            }
+        }
+    }
+
+    /// The lengths the old condition, `start + overlap <= length`, cut short: those
+    /// leaving between half an overlap and a whole one after the last stride.
+    @Test("Lengths that used to end in zeros get their last chunk")
+    func discardEdgesLoopReachesTheEnd() {
+        // 4 s chunks at 25%, 48 kHz: 9.9 s is three strides and 0.9 s.
+        let chunk = 192_000
+        let stride = 144_000
+        let length = 475_200
+        var starts: [Int] = []
+        var start = 0
+        while ChunkingConfig.discardEdgesNeedsChunk(
+            at: start, totalLength: length, chunkSamples: chunk, strideSamples: stride
+        ) {
+            starts.append(start)
+            start += stride
+        }
+        #expect(starts == [0, 144_000, 288_000, 432_000])
+        // Without the fourth, the third's kept range ends 19,200 samples early.
+        #expect(288_000 + chunk - 24_000 == length - 19_200)
+    }
+
+    @Test("Audio shorter than the overlap is still processed, and no audio is not")
+    func discardEdgesLoopAtTheLimits() {
+        #expect(ChunkingConfig.discardEdgesNeedsChunk(
+            at: 0, totalLength: 1, chunkSamples: 64_000, strideSamples: 48_000))
+        #expect(!ChunkingConfig.discardEdgesNeedsChunk(
+            at: 0, totalLength: 0, chunkSamples: 64_000, strideSamples: 48_000))
+        #expect(!ChunkingConfig.discardEdgesNeedsChunk(
+            at: 48_000, totalLength: 8_000, chunkSamples: 64_000, strideSamples: 48_000))
+    }
+
     // MARK: - Preset Config Tests
-    
+
     @Test("Preset configs have correct parameters")
     func testPresetConfigs() {
         let demucs = ChunkingConfig.demucs()

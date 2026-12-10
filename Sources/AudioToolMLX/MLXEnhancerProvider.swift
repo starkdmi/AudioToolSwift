@@ -150,7 +150,8 @@ public actor MossFormer2SE48KProvider: SpeechEnhancer {
         return try await processChunk(input.samples, pipeline: pipeline)
     }
     
-    /// Process with chunking - direct port from Python benchmark_chunking.py
+    /// Process with chunking - a port of the Python benchmark_chunking.py, except for
+    /// where the loop ends: see ``ChunkingConfig/discardEdgesNeedsChunk(at:totalLength:chunkSamples:strideSamples:)``.
     /// Uses discard-edges strategy: keep center of each chunk, discard edges where overlap occurs
     private func processWithChunking(_ input: AudioBuffer, pipeline: MossFormer2Pipeline) async throws -> AudioBuffer {
         let stitched = try await chunked(input.samples, outputCount: 1) { chunk in
@@ -193,7 +194,10 @@ public actor MossFormer2SE48KProvider: SpeechEnhancer {
         var currentIdx = 0
         var chunkCount = 0
 
-        while currentIdx + chunkSamples <= totalLength + stride {
+        while ChunkingConfig.discardEdgesNeedsChunk(
+            at: currentIdx, totalLength: totalLength,
+            chunkSamples: chunkSamples, strideSamples: stride
+        ) {
             try Task.checkCancellation()
             let endIdx = min(currentIdx + chunkSamples, totalLength)
 
@@ -373,7 +377,10 @@ extension MossFormer2SE48KProvider: StreamableOutput {
         var isFirst = true
         var completedChunks = 0
         
-        while currentIdx + chunkSamples <= totalLength + stride {
+        while ChunkingConfig.discardEdgesNeedsChunk(
+            at: currentIdx, totalLength: totalLength,
+            chunkSamples: chunkSamples, strideSamples: stride
+        ) {
             try Task.checkCancellation()
             let endIdx = min(currentIdx + chunkSamples, totalLength)
             
@@ -581,7 +588,10 @@ public actor FRCRNSE16KProvider: SpeechEnhancer {
         // Keep the recording in its existing CPU AudioBuffer. A single MLXArray for
         // the complete input is recording-sized device memory once evaluated; only
         // the active chunk belongs in the MLX graph.
-        while currentIdx + chunkSamples <= totalLength + stride {
+        while ChunkingConfig.discardEdgesNeedsChunk(
+            at: currentIdx, totalLength: totalLength,
+            chunkSamples: chunkSamples, strideSamples: stride
+        ) {
             try Task.checkCancellation()
             let endIdx = min(currentIdx + chunkSamples, totalLength)
             var chunk = Array(audio[currentIdx..<endIdx])
@@ -716,7 +726,10 @@ extension FRCRNSE16KProvider: StreamableOutput {
         var isFirst = true
         var completedChunks = 0
         
-        while currentIdx + chunkSamples <= totalLength + stride {
+        while ChunkingConfig.discardEdgesNeedsChunk(
+            at: currentIdx, totalLength: totalLength,
+            chunkSamples: chunkSamples, strideSamples: stride
+        ) {
             try Task.checkCancellation()
             let endIdx = min(currentIdx + chunkSamples, totalLength)
             

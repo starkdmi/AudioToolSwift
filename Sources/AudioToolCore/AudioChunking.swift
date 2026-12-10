@@ -68,6 +68,36 @@ public struct ChunkingConfig: Sendable {
     public var strideSamples: Int {
         chunkSamples - overlapSamples
     }
+
+    /// Whether discard-edges assembly still needs the chunk that starts at `start`.
+    ///
+    /// Each chunk contributes its middle: half the overlap is discarded at either
+    /// edge, except at the very start of the audio. The chunk before this one
+    /// therefore stops contributing at `start + overlap - overlap / 2`, and this one
+    /// is needed exactly when that is short of the end. The first chunk is needed
+    /// whenever there is any audio at all.
+    ///
+    /// Stopping instead once `start + overlap` passes the end, as the loops this is
+    /// for used to, is half an overlap too early. An input that leaves between half
+    /// an overlap and a whole one after the last stride then keeps zeros for the
+    /// difference - up to 0.5 s with 4 s chunks at 25% - and an input shorter than
+    /// the overlap is never processed.
+    ///
+    /// - Parameters:
+    ///   - start: First sample of the chunk in question; a multiple of the stride.
+    ///   - totalLength: Length of the audio in samples.
+    ///   - chunkSamples: Chunk length in samples.
+    ///   - strideSamples: Distance between chunk starts.
+    public static func discardEdgesNeedsChunk(
+        at start: Int,
+        totalLength: Int,
+        chunkSamples: Int,
+        strideSamples: Int
+    ) -> Bool {
+        guard start > 0 else { return totalLength > 0 }
+        let overlap = chunkSamples - strideSamples
+        return start + overlap - overlap / 2 < totalLength
+    }
 }
 
 // MARK: - Audio Chunker
