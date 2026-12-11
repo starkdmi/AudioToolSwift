@@ -411,7 +411,9 @@ public class HiFTGenerator: Module {
             out = mean(stacked(outputs, axis: 0), axis: 0)
         }
 
-        out = leakyRelu(out, negativeSlope: lrelu_slope)
+        // The reference calls its leaky ReLU here with the default slope, 0.01, and not
+        // with the 0.1 of the upsampling stages.
+        out = leakyRelu(out, negativeSlope: 0.01)
         out = out.swappedAxes(1, 2)
         out = conv_post(out)
         out = out.swappedAxes(1, 2)
@@ -464,7 +466,9 @@ public class HiFTGenerator: Module {
             out = mean(stacked(outputs, axis: 0), axis: 0)
         }
 
-        out = leakyRelu(out, negativeSlope: lrelu_slope)
+        // The reference calls its leaky ReLU here with the default slope, 0.01, and not
+        // with the 0.1 of the upsampling stages.
+        out = leakyRelu(out, negativeSlope: 0.01)
         out = out.swappedAxes(1, 2)
         out = conv_post(out)
         out = out.swappedAxes(1, 2)
