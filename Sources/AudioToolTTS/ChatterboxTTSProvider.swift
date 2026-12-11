@@ -646,8 +646,10 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
     /// tokenizer pass they may never use.
     ///
     /// The 6 s window is T3's encoder-conditioning length, separate from the 10 s
-    /// decoder window `rebuildReferenceConditioning` applies; on a reference shorter
-    /// than 6 s neither bites and the two token sets coincide.
+    /// decoder window `rebuildReferenceConditioning` applies; a reference shorter
+    /// than 6 s is cut by neither. The two token sets are still not the same
+    /// tokens: the reference brings the clip to 16 kHz one way for T3 and another
+    /// for S3Gen, and so does this.
     private func t3PromptSpeechTokens() throws -> MLXArray {
         guard let t3, let s3Tokenizer else {
             throw AudioToolError.modelNotLoaded("ChatterBox")

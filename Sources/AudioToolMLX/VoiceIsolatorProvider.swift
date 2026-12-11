@@ -193,11 +193,11 @@ public actor VoiceIsolator48KProvider: SpeechEnhancer {
     /// Band-limited, which matters more here than for most providers.
     ///
     /// The model scales energy that is present; it does not decide that some of
-    /// that energy is a resampler's artifact. An interpolating upsample (``fast``,
-    /// ``balanced``, and ``auto`` on its upsampling side) leaves spectral images at
-    /// -25 to -32 dB above the source band, and 16 kHz material brought to 48 kHz
-    /// that way arrives with image energy across the whole top two thirds of the
-    /// spectrum. The isolator passes it through.
+    /// that energy is a resampler's artifact. An interpolating upsample (``fast``
+    /// and ``balanced``) leaves spectral images at -25 to -32 dB above the source
+    /// band, and 16 kHz material brought to 48 kHz that way arrives with image
+    /// energy across the whole top two thirds of the spectrum. The isolator passes
+    /// it through.
     ///
     /// ``high`` is the nearest band-limited option the platform offers. It is not
     /// the library's own filter: `isolate` resamples with torchaudio's
