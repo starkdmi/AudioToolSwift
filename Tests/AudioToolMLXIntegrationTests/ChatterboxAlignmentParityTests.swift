@@ -25,7 +25,8 @@ import MLXNN
 /// heads for the check in its own loop. Sampling cannot be compared, since the two
 /// draw different numbers, but the reading can: here the port is given the tokens
 /// PyTorch Chatterbox 0.1.7 sampled for one utterance, through the code that
-/// generates, and has to be in the same place in the text at every one of them.
+/// generates, and has to be where PyTorch's check was in the text, step for step,
+/// within the rounding allowed for below.
 ///
 /// The utterance is "The birch canoe slid on the smooth planks." in the voice of
 /// `speech_dialogue.wav`, with PyTorch's conditioning for that clip, the one
@@ -38,7 +39,8 @@ import MLXNN
 /// With the fp16 checkpoint the port is on PyTorch's token at all 81 steps and its
 /// tail is 5.0628 where PyTorch's is 5.0634. One position in fifty may differ: a
 /// position is the larger of two neighbouring attention values, and where they are
-/// close, rounding can pick the other.
+/// close, rounding can pick the other. The step at which the text is complete may
+/// then be one off.
 final class ChatterboxAlignmentParityTests: IntegrationTestCase {
 
     private func modelDirectory() throws -> URL {

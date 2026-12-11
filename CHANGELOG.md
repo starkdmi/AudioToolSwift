@@ -225,7 +225,8 @@ the top heading until it ships.
   attention PyTorch's check kept for an utterance, the cap on utterances played
   to it, and the reading of a head against that head's own queries and keys.
   With the model loaded, `ChatterboxAlignmentParityTests` puts an utterance
-  PyTorch sampled through T3 and expects PyTorch's text position at every step.
+  PyTorch sampled through T3 and expects PyTorch's text position at its steps,
+  all but one in fifty.
 
 - **FRCRN and MossFormer2 SE 48K could end in silence.** Both run 4 s chunks
   every 3 s and keep the middle of each, discarding 0.5 s at either edge. The
