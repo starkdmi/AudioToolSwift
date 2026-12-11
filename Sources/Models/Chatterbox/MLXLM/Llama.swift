@@ -131,7 +131,7 @@ private final class Attention: Module {
             mask: mask
         )
         for probe in probes {
-            probe.weights = weights(of: probe, queries: queries, keys: keys)
+            probe.weights = weights(of: probe, queries: queries, keys: keys, mask: mask)
         }
 
         let merged = output.transposed(0, 2, 1, 3).reshaped(B, L, -1)
@@ -140,22 +140,42 @@ private final class Attention: Module {
 
     /// The attention of one head for the newest rows of a call: the softmax of the
     /// scaled products of those queries with every key, taken in single precision
-    /// whatever the weights are stored in. A row sees its own position and the ones
-    /// before it, as it does under the causal mask of the call it belongs to.
-    private func weights(of probe: AttentionProbe, queries: MLXArray, keys: MLXArray) -> MLXArray {
+    /// whatever the weights are stored in, under the mask of the call as the kernel
+    /// applies it.
+    private func weights(
+        of probe: AttentionProbe,
+        queries: MLXArray,
+        keys: MLXArray,
+        mask: MLXFast.ScaledDotProductAttentionMaskMode
+    ) -> MLXArray {
         let positions = keys.dim(2)
-        let rows = min(queries.dim(2), probe.newestRows)
-        let firstRow = queries.dim(2) - rows
+        let length = queries.dim(2)
+        let rows = min(length, probe.newestRows)
+        let firstRow = length - rows
         let keyHead = probe.head * args.num_key_value_heads / args.num_attention_heads
 
         let q = queries[0..<1, probe.head..<(probe.head + 1), firstRow..., 0...].asType(.float32)
         let k = keys[0..<1, keyHead..<(keyHead + 1), 0..., 0...].asType(.float32)
-        let scores = MLX.matmul(q * scale, k.transposed(0, 1, 3, 2)).reshaped(rows, positions)
+        var scores = MLX.matmul(q * scale, k.transposed(0, 1, 3, 2)).reshaped(rows, positions)
 
-        let column = MLXArray(Int32(0)..<Int32(positions)).reshaped(1, positions)
-        let own = MLXArray(Int32(positions - rows)..<Int32(positions)).reshaped(rows, 1)
-        let visible = MLX.where(column .> own, MLXArray(-Float.infinity), scores)
-        return softmax(visible, axis: -1)
+        if let given = mask.masks?.first {
+            // An array is broadcast over [batch, heads, rows, positions]. A boolean one
+            // is true where a row may attend, and any other is added to the scores.
+            let whole = broadcast(given, to: [queries.dim(0), queries.dim(1), length, positions])
+            let own = whole[0, probe.head, firstRow..., 0...]
+            if given.dtype == .bool {
+                scores = MLX.where(own, scores, MLXArray(-Float.infinity))
+            } else {
+                scores = scores + own.asType(.float32)
+            }
+        } else if case .causal = mask {
+            // The last row of a call sits at the last position, and a row sees its own
+            // position and the ones before it.
+            let column = MLXArray(Int32(0)..<Int32(positions)).reshaped(1, positions)
+            let own = MLXArray(Int32(positions - rows)..<Int32(positions)).reshaped(rows, 1)
+            scores = MLX.where(column .> own, MLXArray(-Float.infinity), scores)
+        }
+        return softmax(scores, axis: -1)
     }
 }
 
