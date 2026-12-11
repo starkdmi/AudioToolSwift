@@ -184,8 +184,10 @@ the top heading until it ships.
   (`AlignmentStreamAnalyzer`) and by that check's rules. If the model reached
   the end of the text early enough for its last three tokens to have had their
   share of the cap, the utterance ends at the cap as before. If not, the cap is
-  held until the attention has stayed on the end of the text for as long as the
-  reference lets it, 200 ms, and the utterance ends then. The loop's token
+  held until one of those three tokens has gathered five frames' worth of
+  attention since the text ended, which is where the reference calls an
+  utterance over, and the utterance ends then. That is 200 ms when the
+  attention is all on one token and longer when it is spread. The loop's token
   limit is unchanged and bounds an utterance whose attention never gets there.
 
   On 104 seeded utterances of 17 English texts, from one word to 28, transcribed
