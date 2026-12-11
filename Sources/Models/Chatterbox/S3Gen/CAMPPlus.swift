@@ -687,7 +687,7 @@ public class CAMLayer: Module {
 
     public func callAsFunction(_ x: MLXArray) -> MLXArray {
         let y = conv1dPytorchFormat(x, linear_local)
-        let context = MLX.mean(x, axis: -1, keepDims: true) + segPooling(x)
+        let context = MLX.mean(x, axis: -1, keepDims: true) + Self.segPooling(x)
         var attn = conv1dPytorchFormat(context, linear1)
         attn = MLXNN.relu(attn)
         attn = conv1dPytorchFormat(attn, linear2)
@@ -695,34 +695,44 @@ public class CAMLayer: Module {
         return y * m
     }
 
-    private func segPooling(_ x: MLXArray, segLen: Int = 100, type: String = "avg") -> MLXArray {
+    /// Each frame replaced by the pooled value of the `segLen`-frame window it
+    /// falls in; `x` is `[batch, channels, frames]` and so is the result.
+    ///
+    /// The reference pools with `avg_pool1d(kernel_size: segLen, stride: segLen,
+    /// ceil_mode: true)`, under which the last window, when the frames do not
+    /// divide evenly, is pooled over the frames it holds. So it is here: the whole
+    /// windows and the remainder are reduced separately. Padding the remainder with
+    /// zeros to a whole window, as this did, divides its sum by `segLen` whatever it
+    /// holds, and a 6 s clip ends on a window of a dozen frames.
+    static func segPooling(_ x: MLXArray, segLen: Int = 100, type: String = "avg") -> MLXArray {
         let b = x.shape[0]
         let c = x.shape[1]
         let t = x.shape[2]
-        let nSegs = (t + segLen - 1) / segLen
-        let padLen = nSegs * segLen - t
+        guard t > 0 else { return x }
 
-        var padded = x
-        if padLen > 0 {
-            let pad = MLXArray.zeros([b, c, padLen], dtype: x.dtype)
-            padded = MLX.concatenated([x, pad], axis: -1)
+        func pooled(_ windows: MLXArray) -> MLXArray {
+            switch type {
+            case "avg": return MLX.mean(windows, axis: -1, keepDims: true)
+            case "max": return MLX.max(windows, axis: -1, keepDims: true)
+            default: fatalError("Invalid segment pooling type")
+            }
         }
-        let reshaped = padded.reshaped([b, c, nSegs, segLen])
-        let seg: MLXArray
-        if type == "avg" {
-            seg = MLX.mean(reshaped, axis: -1)
-        } else if type == "max" {
-            seg = MLX.max(reshaped, axis: -1)
-        } else {
-            fatalError("Invalid segment pooling type")
+
+        let whole = t / segLen
+        let remainder = t - whole * segLen
+        var pieces: [MLXArray] = []
+        if whole > 0 {
+            let windows = x[0..., 0..., 0..<(whole * segLen)].reshaped([b, c, whole, segLen])
+            pieces.append(
+                broadcast(pooled(windows), to: [b, c, whole, segLen])
+                    .reshaped([b, c, whole * segLen])
+            )
         }
-        let expanded = seg.expandedDimensions(axis: -1)
-        let broadcasted = broadcast(expanded, to: [b, c, nSegs, segLen])
-        var out = broadcasted.reshaped([b, c, nSegs * segLen])
-        if out.shape[2] > t {
-            out = out[0..., 0..., 0..<t]
+        if remainder > 0 {
+            let last = x[0..., 0..., (whole * segLen)...]
+            pieces.append(broadcast(pooled(last), to: [b, c, remainder]))
         }
-        return out
+        return pieces.count == 1 ? pieces[0] : MLX.concatenated(pieces, axis: -1)
     }
 }
 
