@@ -16,9 +16,9 @@ import MLXRandom
 ///
 /// The transformer takes its attention in a fused kernel that returns no weights, so
 /// an `AttentionProbe` has them computed again for one head. These tests hold that
-/// second computation to the head's own queries and keys, check that a pass at a time
-/// through a cache reads what one pass over everything reads, and that reading
-/// changes nothing.
+/// second computation to the head's own queries and keys under each kind of mask a
+/// pass can carry, check that a pass at a time through a cache reads what one pass
+/// over everything reads, and that reading changes nothing.
 final class ChatterboxAttentionProbeTests: MLXTestCase {
 
     private static let hiddenSize = 16
@@ -82,49 +82,95 @@ final class ChatterboxAttentionProbeTests: MLXTestCase {
 
     // MARK: - What a probe holds
 
+    /// What head 1 of layer 0 reads at the newest three positions of a pass under
+    /// `mask`, against the same attention written out.
+    ///
     /// Layer 0's queries and keys are what `debugLayer0` returns, so the attention of
-    /// one of its heads can be written out: the softmax, over the positions up to a
-    /// row's own, of the products of its query with their keys, scaled by one over
-    /// the root of the head size.
-    func testARowIsTheSoftmaxOfItsHeadsScores() throws {
+    /// one of its heads is the softmax of the products of a row's query with the keys,
+    /// scaled by one over the root of the head size. `added` is what the mask adds to
+    /// the score of a position for the row at `own`: nothing where the row attends
+    /// freely, minus infinity where it may not attend at all.
+    private func assertReading(
+        under mask: MLXFast.ScaledDotProductAttentionMaskMode,
+        added: (_ own: Int, _ position: Int) -> Double,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws {
         let model = transformer()
         let input = embeddings()
         let head = 1
         let kept = 3
 
         let probe = AttentionProbe(layer: 0, head: head, newestRows: kept)
-        _ = model(inputs: nil, mask: .causal, cache: nil, input_embeddings: input, attention: [probe])
+        _ = model(inputs: nil, mask: mask, cache: nil, input_embeddings: input, attention: [probe])
         let read = try rows(of: probe)
-        XCTAssertEqual(read.count, kept)
+        XCTAssertEqual(read.count, kept, file: file, line: line)
         guard read.count == kept else { return }
 
-        let layer = model.debugLayer0(input_embeddings: input, mask: .causal)
+        let layer = model.debugLayer0(input_embeddings: input, mask: mask)
         let queries = try XCTUnwrap(layer["llama_layer0_q_rope"])[0, head].asArray(Float.self)
         let keys = try XCTUnwrap(layer["llama_layer0_k_rope"])[0, head].asArray(Float.self)
         let scale = 1 / Double(Self.headSize).squareRoot()
 
         for row in 0..<kept {
             let own = Self.length - kept + row
-            var scores = [Double](repeating: 0, count: own + 1)
-            for position in 0...own {
+            var scores = [Double](repeating: 0, count: Self.length)
+            for position in 0..<Self.length {
                 var product = 0.0
                 for component in 0..<Self.headSize {
                     let query = Double(queries[own * Self.headSize + component])
                     let key = Double(keys[position * Self.headSize + component])
                     product += query * key
                 }
-                scores[position] = scale * product
+                scores[position] = scale * product + added(own, position)
             }
             let highest: Double = scores.max() ?? 0
             let weights: [Double] = scores.map { exp($0 - highest) }
             let total: Double = weights.reduce(0, +)
-            var expected = [Float](repeating: 0, count: Self.length)
-            for position in 0...own {
-                expected[position] = Float(weights[position] / total)
+            let expected: [Float] = weights.map { Float($0 / total) }
+            assertEqual(read[row], expected, accuracy: 1e-5, "row \(row)", file: file, line: line)
+
+            // Where a row may not attend, nothing at all.
+            for position in 0..<Self.length where added(own, position) == -Double.infinity {
+                XCTAssertEqual(read[row][position], 0, "row \(row), position \(position)", file: file, line: line)
             }
-            assertEqual(read[row], expected, accuracy: 1e-5, "row \(row)")
-            // Nothing after a row's own position, exactly.
-            XCTAssertEqual(Array(read[row][(own + 1)...]), Array(expected[(own + 1)...]))
+        }
+    }
+
+    /// The mask of every pass with more than one position in it: a row sees its own
+    /// position and the ones before it.
+    func testUnderTheCausalMaskARowSeesNothingAfterItself() throws {
+        try assertReading(under: .causal) { own, position in
+            position > own ? -Double.infinity : 0
+        }
+    }
+
+    /// Without a mask the model attends to later positions too, and so does the
+    /// reading.
+    func testWithoutAMaskARowSeesEveryPosition() throws {
+        try assertReading(under: .none) { _, _ in 0 }
+    }
+
+    /// A boolean mask is true where a row may attend. This one lets every row see
+    /// about two positions in three, later ones among them.
+    func testABooleanMaskHidesWhatItMarksFalse() throws {
+        var allowed: [Bool] = []
+        for own in 0..<Self.length {
+            for position in 0..<Self.length {
+                allowed.append((own + 2 * position) % 3 != 0)
+            }
+        }
+        let mask = MLXArray(allowed, [1, 1, Self.length, Self.length])
+        try assertReading(under: .array(mask)) { own, position in
+            (own + 2 * position) % 3 != 0 ? 0 : -Double.infinity
+        }
+    }
+
+    /// A mask of numbers is added to the scores. This one is a value for each key,
+    /// the same for every row.
+    func testAMaskOfNumbersIsAddedToTheScores() throws {
+        let perKey: [Float] = (0..<Self.length).map { -0.5 * Float($0) }
+        try assertReading(under: .array(MLXArray(perKey))) { _, position in
+            -0.5 * Double(position)
         }
     }
 
