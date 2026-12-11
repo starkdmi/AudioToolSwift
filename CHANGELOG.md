@@ -90,6 +90,21 @@ the top heading until it ships.
   `kaiser_best` where the reference uses librosa's resampler, and are
   unchanged. Checkpoints and API are unchanged.
 
+- **Chatterbox's S3Gen speaker embedding was off for reference clips shorter
+  than ten seconds.** The speaker encoder, CAMPPlus, adds to every frame the
+  average of the 100-frame window the frame falls in. PyTorch takes that
+  average with `avg_pool1d(ceil_mode=True)`, which averages the last window
+  over the frames it holds. The port padded the last window with zeros and
+  averaged over all 100, so the end of the clip was described by an average
+  scaled down by however empty that window was: by half for a 3 s clip, and to
+  an eighth for one of 6 s. A clip of ten seconds or more is cut to ten, where
+  the window is one frame short of full, which is how it went unseen.
+
+  Against PyTorch Chatterbox's embedding for the same 24 kHz audio, the cosine
+  was 0.966 for a 3 s clip, 0.998 for 6.25 s and 0.996 for 8.25 s. It is 0.99999
+  for all three now, and stays there for clips cut to 10 s. Checkpoints and API
+  are unchanged; synthesized audio changes for the shorter clips.
+
 - **FRCRN and MossFormer2 SE 48K could end in silence.** Both run 4 s chunks
   every 3 s and keep the middle of each, discarding 0.5 s at either edge. The
   loop that feeds them stopped once a chunk would start within 1 s of the end
