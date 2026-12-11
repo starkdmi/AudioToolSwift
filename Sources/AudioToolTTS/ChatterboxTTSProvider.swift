@@ -598,29 +598,20 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
         let sourceSampleRate = audio.sampleRate
 
         // Two resamplers, as in the reference. `prepare_conditionals` brings the
-        // clip to 24 kHz and to 16 kHz with librosa, a band-limited sinc, for which
-        // `kaiser_best` stands in here. `S3Gen.embed_ref` then makes its own 16 kHz
-        // signal from the 24 kHz one with torchaudio's default resampler, and takes
-        // both its prompt tokens and its speaker embedding from that: see
-        // `S3Token2Mel.referenceSignals`.
+        // clip to 24 kHz with librosa and makes a 16 kHz signal from that, again
+        // with librosa: `conditioningSignals`. `S3Gen.embed_ref` then makes its own
+        // 16 kHz signal from the 24 kHz one with torchaudio's default resampler,
+        // and takes both its prompt tokens and its speaker embedding from that:
+        // see `S3Token2Mel.referenceSignals`.
         //
-        // VoiceEncoder expects 16 kHz. Resample explicitly so both file and
-        // AudioBuffer configuration follow the same conditioning path.
-        let wav16k = resampleAudioKaiserBest(
-            wav,
-            origSR: sourceSampleRate,
-            targetSR: S3_SR
-        )
+        // The voice encoder gets the first of those 16 kHz signals, at its own
+        // rate, so both file and AudioBuffer configuration follow one path.
+        let (wav24k, wav16k) = conditioningSignals(wav, sampleRate: sourceSampleRate)
         let newSpeakerEmbedding = voiceEncoder.embedsFromWavs(
             [wav16k],
             sampleRate: S3_SR
         )
 
-        let wav24k = resampleAudioKaiserBest(
-            wav,
-            origSR: sourceSampleRate,
-            targetSR: S3GEN_SR
-        )
         let decoderConditioningLength = 10 * S3GEN_SR
         let wav24kTrimmed = wav24k[0..<min(decoderConditioningLength, wav24k.shape[0])]
         // The signal `embed_ref` takes its speaker embedding from, so that the
@@ -666,9 +657,9 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
         }
 
         let encCondLen = 6 * S3_SR
-        // Same band-limited sinc as `rebuildReferenceConditioning`; these tokens go
-        // through the same tokenizer and are sensitive the same way.
-        let refWav16kFull = resampleAudioKaiserBest(refWav, origSR: refSr, targetSR: S3_SR)
+        // The 16 kHz signal the voice encoder gets in `rebuildReferenceConditioning`:
+        // the reference tokenizes the first six seconds of that same signal.
+        let refWav16kFull = conditioningSignals(refWav, sampleRate: refSr).wav16
         let refWav16k = refWav16kFull[0..<min(encCondLen, refWav16kFull.shape[0])]
 
         var t3Mel = logMelSpectrogramCompat(refWav16k, nMels: 128)

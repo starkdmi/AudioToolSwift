@@ -84,11 +84,42 @@ the top heading until it ships.
   output of torchaudio 2.6.0.
 
   On five speech clips the speaker encoder's input was 36 to 52 dB from the
-  signal the reference uses and the tokenizer's 26 to 44 dB. What that does to
-  the tokens, the embedding and the cloned voice was not measured; that needs
-  the whole model. The voice encoder and T3's prompt tokens are still fed by
-  `kaiser_best` where the reference uses librosa's resampler, and are
-  unchanged. Checkpoints and API are unchanged.
+  signal the reference uses and the tokenizer's 26 to 44 dB. On seven clips
+  brought to 24 kHz first, so that both sides start from the same samples,
+  81.5% of S3Gen's prompt tokens were the ones PyTorch Chatterbox computes; now
+  all 1,612 are. Checkpoints and API are unchanged.
+
+- **Chatterbox prepared a reference clip with another resampler than the
+  reference's, and in another order.** `prepare_conditionals` in PyTorch
+  Chatterbox loads the clip at 24 kHz with librosa and resamples that 24 kHz
+  signal to 16 kHz, again with librosa, for the voice encoder and for T3's
+  prompt tokens. The port converted the file to each rate on its own, with
+  `kaiser_best`. For a file above 24 kHz that mostly cost T3 its tokens. For a
+  16 kHz or 8 kHz file it reached everything: the first step is then an
+  upsampling, the two filters leave different audio just under the file's own
+  band edge, and S3Gen reads that band.
+
+  Both steps now go through the filter SwiftAudio designs to soxr's HQ
+  specification, soxr being what librosa resamples with by default, in the
+  reference's order. `conditioningSignals` is that step, and is tested against
+  stored output of librosa 0.11.0.
+
+  With this, the S3Gen resampler above and the pooling fix below, against
+  PyTorch Chatterbox on seven speech clips recorded at 8 to 48 kHz, each side
+  given the same file:
+
+  | Against PyTorch Chatterbox | Before | Now |
+  | --- | --- | --- |
+  | S3Gen prompt tokens identical | 79.7% | 99.9%, 2 of 1,612 differ |
+  | T3 prompt tokens identical | 82.4% | 98.9%, 12 of 1,050 differ |
+  | S3Gen speaker embedding, cosine, worst clip | 0.954 | 0.99999 |
+  | Voice encoder embedding, cosine, worst clip | 0.998 | 0.99998 |
+
+  PyTorch's side is its own `embed_ref`, tokenizer and speaker encoders with
+  the published weights, on the CPU. The tokens that still differ come from the
+  filter, which follows soxr's specification and is not soxr's code. Only
+  conditioning was compared: what follows it samples, and was not held to
+  PyTorch. Checkpoints and API are unchanged; synthesized audio changes.
 
 - **Chatterbox's S3Gen speaker embedding was off for reference clips shorter
   than ten seconds.** The speaker encoder, CAMPPlus, adds to every frame the
