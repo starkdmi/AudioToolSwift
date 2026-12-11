@@ -116,7 +116,12 @@ public func trimSilenceLibrosa(_ audio: MLXArray, topDb: Float) -> MLXArray {
         return audio
     }
 
-    let padded = reflectPad1D(audio, padding: padAmount)
+    // Zeros, as `librosa.feature.rms` pads by default: a frame at either end of the
+    // clip is half silence. Reflecting the clip there instead fills the frame, which
+    // measures it up to 3 dB louder than librosa does and can keep an edge that
+    // librosa trims.
+    let silence = MLX.zeros([padAmount], dtype: audio.dtype)
+    let padded = MLX.concatenated([silence, audio, silence], axis: 0)
     let numFrames = (padded.dim(0) - frameLength) / hopLength + 1
     if numFrames <= 0 {
         return audio
@@ -150,19 +155,3 @@ public func trimSilenceLibrosa(_ audio: MLXArray, topDb: Float) -> MLXArray {
     return audio[startSample..<endSample]
 }
 
-private func reflectPad1D(_ x: MLXArray, padding: Int) -> MLXArray {
-    if padding <= 0 {
-        return x
-    }
-    let leftIdx = MLXArray(
-        Array(stride(from: padding, through: 1, by: -1))
-    )
-    let rightStart = x.dim(0) - 2
-    let rightEnd = x.dim(0) - padding - 1
-    let rightIdx = MLXArray(
-        Array(stride(from: rightStart, through: rightEnd, by: -1))
-    )
-    let left = MLX.take(x, leftIdx, axis: 0)
-    let right = MLX.take(x, rightIdx, axis: 0)
-    return MLX.concatenated([left, x, right], axis: 0)
-}
