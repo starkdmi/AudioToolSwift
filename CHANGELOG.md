@@ -61,6 +61,19 @@ the top heading until it ships.
   windows that 96 ms rarely changes, and the cosine between old and new is
   0.9994 for a 17.5 s clip and 0.980 for a 3 s one.
 
+- **Chatterbox's silence trim measured the two ends of a clip louder than
+  librosa does.** The frames it measures are 2048 samples centred every 512, so
+  the first and last reach half a frame past the clip. librosa fills that half
+  with zeros. The port reflected the clip into it, which reads a frame of steady
+  sound up to 3 dB louder, so a quiet start or end within 3 dB under the
+  threshold was kept where librosa trims it, and the speaker embedding was
+  computed from that extra audio. The port pads with zeros now.
+
+  Tests hold the trim to what librosa 0.11.0 keeps of signals with such an edge
+  at either end: with a tone 18.5 dB under the loudest frame in the first or
+  last 1024 samples, the port kept the edge and everything up to it, and now
+  starts or ends at the main tone as librosa does.
+
 - **`AudioEngine.loadAudio` returned half of some files.** It read through
   SwiftAudio's `loadMonoBuffer`, which in 1.5.0 decides whether its buffer is
   already mono by comparing the sample count with `Int(duration * sampleRate)`.
