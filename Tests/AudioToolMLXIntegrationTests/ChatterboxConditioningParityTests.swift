@@ -46,7 +46,7 @@ import AudioToolTestSupport
 /// come out different.
 final class ChatterboxConditioningParityTests: IntegrationTestCase {
 
-    private struct Reference {
+    struct Reference {
         let file: String
         let s3genPromptTokens: [Int32]
         let t3PromptTokens: [Int32]
@@ -141,7 +141,7 @@ final class ChatterboxConditioningParityTests: IntegrationTestCase {
     }
 
     func testASixteenKilohertzClipLongerThanBothWindows() async throws {
-        try await check(speechDialogue)
+        try await check(Self.speechDialogue)
     }
 
     // MARK: - PyTorch Chatterbox's conditioning
@@ -242,7 +242,9 @@ final class ChatterboxConditioningParityTests: IntegrationTestCase {
             0.022259878, 0, 0, 0,
         ])
 
-    private let speechDialogue = Reference(
+    /// Shared with `ChatterboxAlignmentParityTests`, which puts PyTorch's tokens for an
+    /// utterance in this voice through T3.
+    static let speechDialogue = Reference(
         file: "speech_dialogue.wav",
         s3genPromptTokens: [
             3704, 6405, 6405, 6405, 6405, 6405, 6405, 6405, 6405, 6405, 6405, 6405, 6405, 6405, 6081, 4137,

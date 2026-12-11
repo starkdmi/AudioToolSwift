@@ -309,6 +309,11 @@ public final class T3: Module {
                 cfgWeight: cfg_weight,
                 capacity: maxNewTokens
             )
+            // English is allowed more frames for a text token than the other languages.
+            var lengthCap = HeldLengthCap(
+                textTokens: textLen,
+                framesPerTextToken: language_id == "en" ? 2.5 : 2
+            )
 
             var generatedIds: [Int] = [hp.start_speech_token]
 
@@ -324,13 +329,7 @@ public final class T3: Module {
                     logits[0..., hp.stop_speech_token] = current + MLX.log(MLXArray(eosBoost))
                 }
 
-                let maxReasonableFrames: Int
-                if language_id == "en" {
-                    maxReasonableFrames = Int(Float(2.5) * Float(textTokens.dim(1)))
-                } else {
-                    maxReasonableFrames = 2 * textTokens.dim(1)
-                }
-                if step > maxReasonableFrames {
+                if lengthCap.endsUtterance(at: step, alignment: generation.alignment) {
                     let vocab = logits.dim(-1)
                     var forced = full([1, vocab], values: Float(-32768.0))
                     forced[0, hp.stop_speech_token] = forced[0, hp.stop_speech_token] + MLXArray(65536.0)

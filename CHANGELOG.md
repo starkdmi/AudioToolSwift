@@ -171,6 +171,60 @@ the top heading until it ships.
   silenced. With the model loaded, `ChatterboxVocoderParityTests` holds the
   vocoder to PyTorch's samples for a generated mel and excitation.
 
+- **Chatterbox cut off the end of texts that take longer to say than its
+  length cap allows.** T3's sampling loop ends an utterance once it has 2.5
+  speech tokens for each text token, 2 outside English. That stops a model
+  that has run past its text. But a count, a list or a few short sentences with
+  pauses between them take longer than that, and they lost their last words:
+  "First, open the box. Then, take out the manual, the charger, and the cable."
+  ended before its last words on eight seeds of eight.
+
+  The loop now reads where in the text the model is, from the three attention
+  heads PyTorch Chatterbox reads for the check in its own loop
+  (`AlignmentStreamAnalyzer`) and by that check's rules. If the model reached
+  the end of the text early enough for its last three tokens to have had their
+  share of the cap, the utterance ends at the cap as before. If not, the cap is
+  held until the attention has stayed on the end of the text for as long as the
+  reference lets it, 200 ms, and the utterance ends then. The loop's token
+  limit is unchanged and bounds an utterance whose attention never gets there.
+
+  On 104 seeded utterances of 17 English texts, from one word to 28, transcribed
+  with Whisper `small.en`:
+
+  | | Before | Now |
+  | --- | --- | --- |
+  | Transcribed word for word | 80 | 98 |
+  | End of the text missing | 18 | 0 |
+  | A word added after the text | 1 | 1 |
+  | "Hi." heard as another word | 5 | 5 |
+
+  80 of the 104 are token for token what the loop sampled before; the cap is
+  held for the other 24. Ending each utterance where PyTorch's check would end
+  it, with no cap at all, was tried on the same utterances and did worse: 92 of
+  104 word for word, with words added to seven.
+
+  The reading itself is held to PyTorch's. Given the speech tokens PyTorch
+  Chatterbox 0.1.7 sampled for 68 utterances, the port is on the same text
+  token at 7,230 of 7,232 steps and calls the text complete at the same step
+  in all 68. Its sum of the attention on the end of the text is within 0.0014
+  of PyTorch's, and passes the reference's 5 at the same step in 67 of them and
+  a step earlier in one, where PyTorch's stood at 4.99998. Reading costs half
+  a percent: 51.7 ms for a speech token became 52.0 on an M1 Pro.
+
+  Only English was listened to and transcribed. Spanish, German, French and
+  Italian, with their cap of 2, were sampled and read but not heard. Of 32
+  utterances of 16 texts the old cap would have ended 17: 16 with the attention
+  still short of the end of the text, as far back as token 27 of 49, and one
+  three frames after reaching it. Held, all 17 went on to the end of the text
+  and stopped 14 to 65 speech tokens after the cap, none at the token limit.
+
+  Checkpoints and API are unchanged; synthesized audio changes for the
+  utterances the cap is held for. The tracker's rules are tested on the
+  attention PyTorch's check kept for an utterance, the cap on utterances played
+  to it, and the reading of a head against that head's own queries and keys.
+  With the model loaded, `ChatterboxAlignmentParityTests` puts an utterance
+  PyTorch sampled through T3 and expects PyTorch's text position at every step.
+
 - **FRCRN and MossFormer2 SE 48K could end in silence.** Both run 4 s chunks
   every 3 s and keep the middle of each, discarding 0.5 s at either edge. The
   loop that feeds them stopped once a chunk would start within 1 s of the end
