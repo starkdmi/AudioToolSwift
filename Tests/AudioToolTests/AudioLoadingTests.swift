@@ -98,7 +98,10 @@ struct AudioLoadingTests {
             let loaded = try await AudioEngine().loadAudio(from: url)
             #expect(loaded.channels == 1)
             #expect(loaded.samples.count == left.count)
-            #expect(loaded.samples == zip(left, right).map { ($0 + $1) / 2 })
+            // Named and typed outside the macro: Swift 6.2 cannot type-check the
+            // closure inside `#expect` in reasonable time.
+            let mean: [Float] = zip(left, right).map { ($0 + $1) / 2 }
+            #expect(loaded.samples == mean)
             #expect(loaded.samples != left)
         }
     }
