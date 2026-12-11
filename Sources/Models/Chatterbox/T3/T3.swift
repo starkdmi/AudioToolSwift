@@ -301,70 +301,20 @@ public final class T3: Module {
         }()
         let expectedTokens = textLen * 5
 
-        let bosToken = MLXArray([hp.start_speech_token], [1, 1])
-
         do {
-            let (embedsTmp, _) = prepare_input_embeds(
-                t3_cond: &t3_cond,
-                text_tokens: textTokens,
-                speech_tokens: bosToken,
-                cfg_weight: cfg_weight
+            let generation = T3Generation(
+                self,
+                cond: &t3_cond,
+                textTokens: textTokens,
+                cfgWeight: cfg_weight,
+                capacity: maxNewTokens
             )
-            var embedsLocal = embedsTmp
-            var bosEmbed = speech_emb(bosToken)
-            if let pos = speech_pos_emb {
-                bosEmbed = bosEmbed + pos.getFixedEmbedding(0)
-            }
-            if cfg_weight > 0.0 {
-                bosEmbed = MLX.concatenated([bosEmbed, bosEmbed], axis: 0)
-            }
-
-            var condEmb = prepare_conditioning(&t3_cond)
-            var textEmb = text_emb(textTokens)
-
-            if cfg_weight > 0.0 {
-                let zeroed = zerosLike(textEmb[0..<1, 0..., 0...])
-                textEmb = MLX.concatenated([textEmb[0..<1, 0..., 0...], zeroed], axis: 0)
-            }
-
-            if hp.input_pos_emb == "learned", let textPos = text_pos_emb {
-                textEmb = textEmb + textPos(textTokens)
-            }
-
-            if condEmb.dim(0) != textEmb.dim(0) {
-                condEmb = broadcastTo(condEmb, [textEmb.dim(0), condEmb.dim(1), condEmb.dim(2)])
-            }
-
-            let inputEmbeddings = MLX.concatenated([embedsLocal, bosEmbed], axis: 1)
-            let prefixLen = inputEmbeddings.dim(1)
-
-            // Pre-allocate KV cache to avoid dynamic growth during generation
-            let maxCacheSize = prefixLen + maxNewTokens + 16  // buffer for safety
-            var cache = (0..<cfg.num_hidden_layers).map { _ in KVCacheSimple(maxSize: maxCacheSize) as KVCache }
 
             var generatedIds: [Int] = [hp.start_speech_token]
 
-            var hidden = tfmr(
-                inputs: nil,
-                mask: .causal,
-                cache: cache,
-                input_embeddings: inputEmbeddings
-            )
-
-            var currentLen = prefixLen
-
             for step in 0..<maxNewTokens {
                 try Task.checkCancellation()
-                let lastIndex = hidden.dim(1) - 1
-                var logits = speech_head(hidden[0..., lastIndex..<lastIndex + 1, 0...]).squeezed(axis: 1)
-
-                if cfg_weight > 0.0 && logits.dim(0) > 1 {
-                    let condLogits = logits[0..<1, 0...]
-                    let uncondLogits = logits[1..<2, 0...]
-                    logits = condLogits + cfg_weight * (condLogits - uncondLogits)
-                } else {
-                    logits = logits[0..<1, 0...]
-                }
+                var logits = generation.logits
 
                 logits = applyRepetitionPenalty(logits: logits, tokens: generatedIds, penalty: repetition_penalty, contextSize: maxNewTokens)
 
@@ -425,24 +375,7 @@ public final class T3: Module {
                 }
 
                 generatedIds.append(nextTokenId)
-
-                var nextTokenArray = MLXArray([nextTokenId], [1, 1])
-                var nextTokenEmbed = speech_emb(nextTokenArray)
-                if let pos = speech_pos_emb {
-                    nextTokenEmbed = nextTokenEmbed + pos.getFixedEmbedding(step + 1)
-                }
-
-                if cfg_weight > 0.0 {
-                    nextTokenEmbed = MLX.concatenated([nextTokenEmbed, nextTokenEmbed], axis: 0)
-                }
-
-                currentLen += 1
-                hidden = tfmr(
-                    inputs: nil,
-                    mask: .none,
-                    cache: cache,
-                    input_embeddings: nextTokenEmbed
-                )
+                generation.append(nextTokenId)
             }
 
             return MLXArray(generatedIds, [1, generatedIds.count])
