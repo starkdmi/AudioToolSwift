@@ -21,7 +21,8 @@ struct AlignmentTracker {
 
     /// Attention on one of the last three text tokens, summed over the frames since
     /// the text ended, that the reference takes for an utterance that is over: five
-    /// frames' worth, 200 ms.
+    /// frames' worth. That is 200 ms when a frame's attention is all on that token,
+    /// and longer when it is spread.
     static let longTailMass: Float = 5
 
     /// Text tokens, the start and stop tokens among them.
@@ -54,8 +55,8 @@ struct AlignmentTracker {
     /// text tokens that got the most.
     var tailMass: Float { tail.max() ?? 0 }
 
-    /// Whether the model has stayed on the end of the text for as long as the
-    /// reference lets it before ending the utterance itself.
+    /// Whether one of the last three text tokens has gathered `longTailMass` since
+    /// the text ended, which is where the reference ends the utterance itself.
     var hasLongTail: Bool { tailMass >= Self.longTailMass }
 
     /// Takes the rows of one pass through the transformer: what its newest positions

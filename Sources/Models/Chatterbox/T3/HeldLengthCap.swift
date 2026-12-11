@@ -18,10 +18,12 @@ import Foundation
 /// So the cap looks at where the model is when it arrives. If the attention reached
 /// the end of the text long enough ago for the last three text tokens to have had
 /// their share of the allowance, the text has been said, and the utterance ends
-/// there as it always did. If not, the cap waits until the attention has stayed on
-/// the end of the text for as long as PyTorch Chatterbox's own check lets it
-/// (`AlignmentTracker.hasLongTail`), and ends the utterance then. An utterance whose
-/// attention never gets that far is still bounded by the loop's token limit.
+/// there as it always did. If not, the cap waits until one of those three tokens has
+/// gathered as much attention since the text ended as PyTorch Chatterbox's own check
+/// allows (`AlignmentTracker.hasLongTail`), and ends the utterance then. That is a
+/// sum of attention and not a time: five frames at the least, more when the
+/// attention is spread. An utterance whose attention never gets that far is still
+/// bounded by the loop's token limit.
 struct HeldLengthCap {
     /// Speech tokens an utterance may run to before the cap applies.
     let frames: Int
