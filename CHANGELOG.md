@@ -141,6 +141,23 @@ the top heading until it ships.
   for all three now, and stays there for clips cut to 10 s. Checkpoints and API
   are unchanged; synthesized audio changes for the shorter clips.
 
+- **Chatterbox's vocoder applied the wrong slope in front of its output layer.**
+  The vocoder ends in a leaky ReLU and the convolution that produces magnitude
+  and phase. PyTorch Chatterbox calls that last activation with its default
+  slope, 0.01; the three upsampling stages before it use 0.1, and the port used
+  0.1 for all four. Negative values reached the output layer ten times too
+  large.
+
+  Given PyTorch's own mel and excitation for eight utterances, the port's
+  waveform was 33 to 38 dB from PyTorch's and is 53 to 60 dB from it now. That
+  is what the fp16 checkpoint allows: PyTorch with its vocoder's weights
+  rounded to 16 bits is 54 to 61 dB from its own output. Checkpoints and API
+  are unchanged; synthesized audio changes, by about 35 dB below the signal.
+
+  The slope is tested in closed form on a vocoder whose convolutions are
+  silenced. With the model loaded, `ChatterboxVocoderParityTests` holds the
+  vocoder to PyTorch's samples for a generated mel and excitation.
+
 - **FRCRN and MossFormer2 SE 48K could end in silence.** Both run 4 s chunks
   every 3 s and keep the middle of each, discarding 0.5 s at either edge. The
   loop that feeds them stopped once a chunk would start within 1 s of the end

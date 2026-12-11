@@ -303,6 +303,10 @@ provider downloads. The speech tokenizer, `model.safetensors` of
 unless it is already in the model cache. The suite computes conditioning only
 and synthesizes nothing.
 
+`ChatterboxVocoderParityTests` reads the same variable and needs only
+`model.safetensors` from that directory. It holds the vocoder to PyTorch's
+samples for a mel and an excitation that the test generates.
+
 ### Test Suites
 
 | Suite | Target | Description |
