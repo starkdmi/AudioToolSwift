@@ -7,11 +7,11 @@ import MLX
 /// Resample with `scipy.signal.resample_poly`'s own filter.
 ///
 /// For a call site whose reference is scipy. None of the reference's conditioning
-/// path is: PyTorch Chatterbox resamples with librosa in `prepare_conditionals` and
-/// with torchaudio in `S3Gen.embed_ref`, for which see
-/// ``resampleAudioTorchaudio(_:origSR:targetSR:)``. What is left on this filter is
-/// the voice encoder's own conversion to 16 kHz, which the provider never reaches
-/// because it hands the encoder 16 kHz audio.
+/// path is: PyTorch Chatterbox resamples with librosa in `prepare_conditionals`, for
+/// which see ``conditioningSignals(_:sampleRate:)``, and with torchaudio in
+/// `S3Gen.embed_ref`, for which see ``resampleAudioTorchaudio(_:origSR:targetSR:)``.
+/// What is left on this filter is the voice encoder's own conversion to 16 kHz,
+/// which the provider never reaches because it hands the encoder 16 kHz audio.
 ///
 /// It is not a good filter: the cutoff sits at Nyquist, where a lowpass is only
 /// -6 dB, and 61 taps give it no room to reach stopband. Measured alias rejection is
@@ -41,9 +41,41 @@ public func resampleAudioTorchaudio(_ audio: MLXArray, origSR: Int, targetSR: In
 
 /// Resample with a band-limited sinc designed for -120 dB stopband.
 ///
-/// The default choice for anything feeding a model. See `ResamplerDesign.kaiserBest`.
+/// A sound general-purpose filter; see `ResamplerDesign.kaiserBest`. Nothing on the
+/// conditioning path uses it: that path follows the reference's own resamplers,
+/// ``conditioningSignals(_:sampleRate:)`` and
+/// ``resampleAudioTorchaudio(_:origSR:targetSR:)``.
 public func resampleAudioKaiserBest(_ audio: MLXArray, origSR: Int, targetSR: Int) -> MLXArray {
     resampleAudio(audio, origSR: origSR, targetSR: targetSR, design: .kaiserBest)
+}
+
+/// Resample as `librosa.resample` does at its default, `res_type: "soxr_hq"`.
+///
+/// Through SwiftAudio's filter to soxr's published HQ specification, which is a
+/// design to the same numbers and not soxr's code: see
+/// `ResamplerDesign.soxrHQSpecification` for how far the two are apart.
+public func resampleAudioSoxrHQ(_ audio: MLXArray, origSR: Int, targetSR: Int) -> MLXArray {
+    resampleAudio(audio, origSR: origSR, targetSR: targetSR, design: .soxrHQSpecification)
+}
+
+/// A reference clip as PyTorch Chatterbox's `prepare_conditionals` prepares it: at
+/// S3Gen's 24 kHz, and at the 16 kHz the voice encoder and T3's prompt tokens take.
+///
+/// The reference loads the clip with `librosa.load(path, sr: 24000)` and makes the
+/// 16 kHz signal from that with `librosa.resample`, so it is two conversions from
+/// the file's rate and not one, and both are librosa's default resampler. The order
+/// is kept here because it is audible to the models: a 16 kHz file goes up to
+/// 24 kHz and back, and what the first filter leaves just under 8 kHz is in the band
+/// the speaker encoders and the tokenizer read.
+///
+/// `S3Gen.embed_ref` then derives its own 16 kHz signal from `wav24` with a different
+/// resampler: see ``S3Token2Mel/referenceSignals(_:ref_sr:)``.
+public func conditioningSignals(
+    _ audio: MLXArray, sampleRate: Int
+) -> (wav24: MLXArray, wav16: MLXArray) {
+    let wav24 = resampleAudioSoxrHQ(audio, origSR: sampleRate, targetSR: S3GEN_SR)
+    let wav16 = resampleAudioSoxrHQ(wav24, origSR: S3GEN_SR, targetSR: S3_SR)
+    return (wav24, wav16)
 }
 
 /// Chatterbox's entry point into AudioUtils' polyphase resampler.
