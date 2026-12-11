@@ -172,6 +172,24 @@ func makeFRCRN(weightsPath: String?) throws -> FRCRNSE16KProvider {
     return FRCRNSE16KProvider()
 }
 
+/// A file as one channel at the rate `provider` takes, converted with the resampler the
+/// provider declares.
+///
+/// That is what `AudioEngine` does with a buffer on its way to a provider, so a file
+/// given to this command and the same file given to the API reach the model through
+/// one filter. `AudioLoader` converting on its own uses its default, whatever the
+/// provider asks for. The loader still scales the peak to one, as it did before; it
+/// now does so at the file's rate, ahead of the conversion.
+func loadInput(_ inputPath: String, for provider: some AudioProcessor) throws -> AudioBuffer {
+    let loader = AudioLoader(config: AudioLoader.Configuration(
+        targetSampleRate: Double(provider.sampleRate),  // Ignored when resamplingMethod is .none
+        resamplingMethod: .none
+    ))
+    let decoded = try loader.loadBuffer(from: URL(fileURLWithPath: inputPath))
+    let atFileRate = AudioBuffer(samples: decoded.samples, sampleRate: decoded.sampleRate, channels: 1)
+    return try atFileRate.resampled(to: provider.sampleRate, quality: provider.preferredResamplingQuality)
+}
+
 // MARK: - FRCRN with Chunking
 
 func runFRCRN(inputPath: String, outputPath: String, weightsPath: String?) async throws {
@@ -188,13 +206,7 @@ func runFRCRN(inputPath: String, outputPath: String, weightsPath: String?) async
     
     // Load audio
     print("Loading audio from: \(inputPath)")
-    let loaderConfig = AudioLoader.Configuration(targetSampleRate: 16000)
-    let loader = AudioLoader(config: loaderConfig)
-    let audio = try loader.loadMono(from: URL(fileURLWithPath: inputPath))
-    eval(audio)
-    let samples = audio.asArray(Float.self)
-    
-    let input = AudioBuffer(samples: samples, sampleRate: 16000, channels: 1)
+    let input = try loadInput(inputPath, for: provider)
     print("Input: \(input.samples.count) samples (\(String(format: "%.2f", input.duration))s)")
     
     // Process (chunking is auto-enabled)
@@ -229,13 +241,7 @@ func runFRCRNWithBackground(inputPath: String, outputPath: String, weightsPath: 
     
     // Load audio
     print("Loading audio from: \(inputPath)")
-    let loaderConfig = AudioLoader.Configuration(targetSampleRate: 16000)
-    let loader = AudioLoader(config: loaderConfig)
-    let audio = try loader.loadMono(from: URL(fileURLWithPath: inputPath))
-    eval(audio)
-    let samples = audio.asArray(Float.self)
-    
-    let input = AudioBuffer(samples: samples, sampleRate: 16000, channels: 1)
+    let input = try loadInput(inputPath, for: provider)
     print("Input: \(input.samples.count) samples (\(String(format: "%.2f", input.duration))s)")
     
     // Process with background extraction (time-domain subtraction)
@@ -283,13 +289,7 @@ func runMossFormer2SE(inputPath: String, outputPath: String, weightsPath: String
     
     // Load audio
     print("Loading audio from: \(inputPath)")
-    let loaderConfig = AudioLoader.Configuration(targetSampleRate: 48000)
-    let loader = AudioLoader(config: loaderConfig)
-    let audio = try loader.loadMono(from: URL(fileURLWithPath: inputPath))
-    eval(audio)
-    let samples = audio.asArray(Float.self)
-    
-    let input = AudioBuffer(samples: samples, sampleRate: 48000, channels: 1)
+    let input = try loadInput(inputPath, for: provider)
     print("Input: \(input.samples.count) samples (\(String(format: "%.2f", input.duration))s)")
     
     // Process (chunking is auto-enabled for >4s audio)
@@ -325,13 +325,7 @@ func runMossFormer2SEWithBackground(inputPath: String, outputPath: String, weigh
     
     // Load audio
     print("Loading audio from: \(inputPath)")
-    let loaderConfig = AudioLoader.Configuration(targetSampleRate: 48000)
-    let loader = AudioLoader(config: loaderConfig)
-    let audio = try loader.loadMono(from: URL(fileURLWithPath: inputPath))
-    eval(audio)
-    let samples = audio.asArray(Float.self)
-    
-    let input = AudioBuffer(samples: samples, sampleRate: 48000, channels: 1)
+    let input = try loadInput(inputPath, for: provider)
     print("Input: \(input.samples.count) samples (\(String(format: "%.2f", input.duration))s)")
     
     // Process with background extraction
@@ -730,13 +724,7 @@ func runStreamingVerification(inputPath: String, outputPath: String, weightsPath
     
     // Load audio
     print("Loading audio from: \(inputPath)")
-    let loaderConfig = AudioLoader.Configuration(targetSampleRate: 16000)
-    let loader = AudioLoader(config: loaderConfig)
-    let audio = try loader.loadMono(from: URL(fileURLWithPath: inputPath))
-    eval(audio)
-    let samples = audio.asArray(Float.self)
-    
-    let input = AudioBuffer(samples: samples, sampleRate: 16000, channels: 1)
+    let input = try loadInput(inputPath, for: provider)
     print("Input: \(input.samples.count) samples (\(String(format: "%.2f", input.duration))s)\n")
     
     // 1. Non-streaming (batch) processing

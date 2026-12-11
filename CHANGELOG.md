@@ -319,12 +319,16 @@ the top heading until it ships.
   the closest of the three in fifteen; in the other, the three are within that
   repeatability of each other.
 
+  `audio-tool` follows: its `frcrn`, `frcrn-bg`, `se48k`, `se48k-bg` and
+  `streaming_verify` modes read a file at its own rate and convert with the
+  resampler the provider declares, as `AudioEngine` does, where they used to let
+  SwiftAudio's loader convert with its default. Its other modes still read at
+  the model's rate with the loader.
+
   Not changed: audio returned at the caller's rate still goes back through the
-  default, where ClearerVoice-Studio uses librosa again. `audio-tool` reads
-  files at the model's rate with SwiftAudio's loader, so it does not pass
-  through a provider's declaration. MossFormer2 SR and SS, from the same
-  project, keep `.high`, and Demucs keeps `.auto`; none of those was measured
-  with another resampler.
+  default, where ClearerVoice-Studio uses librosa again. MossFormer2 SR and SS,
+  from the same project, keep `.high`, and Demucs keeps `.auto`; none of those
+  was measured with another resampler.
 
   A new case is a source break for code that switches over `ResamplingQuality`
   exhaustively.
