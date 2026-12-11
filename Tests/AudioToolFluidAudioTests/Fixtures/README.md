@@ -40,7 +40,7 @@ Sources:
 
 | File | Format | Model/use | Construction | Current SHA-256 |
 |---|---|---|---|---|
-| `speech_dialogue.wav` | 17.5 s, 16 kHz mono | ASR, VAD, diarization, USS, 2SPK | Caro then Bill, with a clear turn pause | `81bdb40958f9227a695cb0cf861c1b1c387fa5374e72f6ea344f3157a0e0571f` |
+| `speech_dialogue.wav` | 17.5 s, 16 kHz mono | ASR, VAD, diarization, USS, 2SPK, Chatterbox conditioning | Caro then Bill, with a clear turn pause | `81bdb40958f9227a695cb0cf861c1b1c387fa5374e72f6ea344f3157a0e0571f` |
 | `mix_8k.wav` | 8.25 s, 8 kHz mono | MossFormer2 2SPK / WHAMR | Caro and Bill overlapping; Bill delayed 250 ms | `10937c604e3a4fc442df4e3cd608c342abe07fe71226d50edd338d1160b0347e` |
 | `mix_16k.wav` | 8.25 s, 16 kHz mono | MossFormer2 2SPK 16K parity | the `mix_8k` recipe at 16 kHz | `e4c24eeb288c60ff491ab13752db9f9d3d0902739d44448670f5256a225ff2fa` |
 | `mix3_8k.wav` | 8.25 s, 8 kHz mono | MossFormer2 3SPK | Caro, Bill and Peter overlapping; staggered starts | `bfe04667b38a1c476548383f12f441a898736d94e5eff3ef3c047c4ee4032505` |
