@@ -287,6 +287,22 @@ first case against 0.02-23 s for the eleven after it. It is not a hang, and it i
 not in the benchmark's RTF - the benchmark loads in a child process per case and
 reports load time separately.
 
+Chatterbox's conditioning is held to PyTorch Chatterbox's stored values the same
+way. Its variable names a directory, because the provider reads more than one
+file from it:
+
+```bash
+AUDIOTOOL_CHATTERBOX_WEIGHTS=/path/chatterbox \
+  RUN_INTEGRATION_TESTS=1 swift test --filter ChatterboxConditioningParityTests
+```
+
+The directory holds `model.safetensors` and
+`grapheme_mtl_merged_expanded_v1.json` from the Chatterbox repository the
+provider downloads. The speech tokenizer, `model.safetensors` of
+`mlx-community/S3TokenizerV2`, goes beside them as `s3tokenizer.safetensors`
+unless it is already in the model cache. The suite computes conditioning only
+and synthesizes nothing.
+
 ### Test Suites
 
 | Suite | Target | Description |

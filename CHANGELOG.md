@@ -121,6 +121,11 @@ the top heading until it ships.
   conditioning was compared: what follows it samples, and was not held to
   PyTorch. Checkpoints and API are unchanged; synthesized audio changes.
 
+  `ChatterboxConditioningParityTests` keeps two of the repository's fixtures to
+  PyTorch's values with the model loaded: a 3 s clip at 24 kHz and a 17.5 s
+  clip at 16 kHz, on which no token differs and the embeddings are within
+  0.99998 cosine.
+
 - **Chatterbox's S3Gen speaker embedding was off for reference clips shorter
   than ten seconds.** The speaker encoder, CAMPPlus, adds to every frame the
   average of the 100-frame window the frame falls in. PyTorch takes that
