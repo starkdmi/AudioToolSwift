@@ -307,6 +307,10 @@ and synthesizes nothing.
 `model.safetensors` from that directory. It holds the vocoder to PyTorch's
 samples for a mel and an excitation that the test generates.
 
+`ChatterboxAlignmentParityTests` does too. It puts the speech tokens PyTorch
+sampled for one utterance through T3 and holds where the port is in the text,
+step by step, to where PyTorch's own check was.
+
 ### Test Suites
 
 | Suite | Target | Description |

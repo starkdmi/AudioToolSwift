@@ -33,6 +33,29 @@ public final class StandardRoPE: Module, RoPELayer {
     }
 }
 
+/// One attention head to read while the model runs.
+///
+/// The model takes its attention in a fused kernel, which does not return the
+/// weights. A probe has them computed a second time for one head and for the newest
+/// positions of a call only. That is what it takes to tell where in its input the
+/// model is looking, and it leaves the model's own computation as it was.
+public final class AttentionProbe {
+    public let layer: Int
+    public let head: Int
+    /// How many of the newest positions of a call to keep.
+    public let newestRows: Int
+    /// What those positions attend to, in the first sequence of the batch:
+    /// `[rows, positions so far]`, every row summing to one. Each call the probe is
+    /// passed to replaces it.
+    public internal(set) var weights: MLXArray?
+
+    public init(layer: Int, head: Int, newestRows: Int = 1) {
+        self.layer = layer
+        self.head = head
+        self.newestRows = newestRows
+    }
+}
+
 private final class Attention: Module {
     let args: LlamaConfig
     let scale: Float
@@ -71,7 +94,8 @@ private final class Attention: Module {
     func callAsFunction(
         _ x: MLXArray,
         mask: MLXFast.ScaledDotProductAttentionMaskMode,
-        cache: KVCache?
+        cache: KVCache?,
+        probes: [AttentionProbe] = []
     ) -> MLXArray {
         let B = x.dim(0)
         let L = x.dim(1)
@@ -95,28 +119,43 @@ private final class Attention: Module {
             keys = rope.callAsFunction(keys, offset: 0)
         }
 
-        let output: MLXArray
         if let cache = cache {
-            output = attentionWithCacheUpdate(
-                queries: queries,
-                keys: keys,
-                values: values,
-                cache: cache,
-                scale: scale,
-                mask: mask
-            )
-        } else {
-            output = MLXFast.scaledDotProductAttention(
-                queries: queries,
-                keys: keys,
-                values: values,
-                scale: scale,
-                mask: mask
-            )
+            // Every position so far, the ones of this call included.
+            (keys, values) = cache.update(keys: keys, values: values)
+        }
+        let output = MLXFast.scaledDotProductAttention(
+            queries: queries,
+            keys: keys,
+            values: values,
+            scale: scale,
+            mask: mask
+        )
+        for probe in probes {
+            probe.weights = weights(of: probe, queries: queries, keys: keys)
         }
 
         let merged = output.transposed(0, 2, 1, 3).reshaped(B, L, -1)
         return wo(merged)
+    }
+
+    /// The attention of one head for the newest rows of a call: the softmax of the
+    /// scaled products of those queries with every key, taken in single precision
+    /// whatever the weights are stored in. A row sees its own position and the ones
+    /// before it, as it does under the causal mask of the call it belongs to.
+    private func weights(of probe: AttentionProbe, queries: MLXArray, keys: MLXArray) -> MLXArray {
+        let positions = keys.dim(2)
+        let rows = min(queries.dim(2), probe.newestRows)
+        let firstRow = queries.dim(2) - rows
+        let keyHead = probe.head * args.num_key_value_heads / args.num_attention_heads
+
+        let q = queries[0..<1, probe.head..<(probe.head + 1), firstRow..., 0...].asType(.float32)
+        let k = keys[0..<1, keyHead..<(keyHead + 1), 0..., 0...].asType(.float32)
+        let scores = MLX.matmul(q * scale, k.transposed(0, 1, 3, 2)).reshaped(rows, positions)
+
+        let column = MLXArray(Int32(0)..<Int32(positions)).reshaped(1, positions)
+        let own = MLXArray(Int32(positions - rows)..<Int32(positions)).reshaped(rows, 1)
+        let visible = MLX.where(column .> own, MLXArray(-Float.infinity), scores)
+        return softmax(visible, axis: -1)
     }
 }
 
@@ -167,9 +206,10 @@ private final class TransformerBlock: Module {
     func callAsFunction(
         _ x: MLXArray,
         mask: MLXFast.ScaledDotProductAttentionMaskMode,
-        cache: KVCache?
+        cache: KVCache?,
+        probes: [AttentionProbe] = []
     ) -> MLXArray {
-        var r = attention(input_layernorm(x), mask: mask, cache: cache)
+        var r = attention(input_layernorm(x), mask: mask, cache: cache, probes: probes)
         let h = x + r
         r = mlp(post_attention_layernorm(h))
         return h + r
@@ -196,7 +236,8 @@ final class LlamaModelInner: Module {
         inputs: MLXArray?,
         mask: MLXFast.ScaledDotProductAttentionMaskMode,
         cache: [KVCache]?,
-        input_embeddings: MLXArray?
+        input_embeddings: MLXArray?,
+        attention probes: [AttentionProbe] = []
     ) -> MLXArray {
         let h: MLXArray
         if let input_embeddings = input_embeddings {
@@ -209,7 +250,8 @@ final class LlamaModelInner: Module {
 
         var hidden = h
         for (i, layer) in layers.enumerated() {
-            hidden = layer(hidden, mask: mask, cache: cache?[i])
+            let own: [AttentionProbe] = probes.isEmpty ? [] : probes.filter { $0.layer == i }
+            hidden = layer(hidden, mask: mask, cache: cache?[i], probes: own)
         }
         return norm(hidden)
     }
@@ -285,13 +327,19 @@ public final class LlamaModel: Module {
         super.init()
     }
 
+    /// - Parameter attention: heads whose attention to read from this call. Each
+    ///   probe's `weights` is replaced; the output is the same with or without them.
     public func callAsFunction(
         inputs: MLXArray?,
         mask: MLXFast.ScaledDotProductAttentionMaskMode,
         cache: [KVCache]?,
-        input_embeddings: MLXArray?
+        input_embeddings: MLXArray?,
+        attention: [AttentionProbe] = []
     ) -> MLXArray {
-        model(inputs: inputs, mask: mask, cache: cache, input_embeddings: input_embeddings)
+        model(
+            inputs: inputs, mask: mask, cache: cache, input_embeddings: input_embeddings,
+            attention: attention
+        )
     }
 
     public func replaceRoPE(_ rope: RoPELayer) {
