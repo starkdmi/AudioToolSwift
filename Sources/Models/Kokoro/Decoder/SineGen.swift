@@ -41,8 +41,9 @@ class SineGen: Module {
     // Ignore integer part (% 1 is there for a purpose :)
     var radValues = (f0Values / Float(samplingRate)) % 1
 
-    // Random phase noise
-    let randIni = MLXRandom.normal([f0Values.shape[0], f0Values.shape[2]])
+    // A random initial phase for each overtone, in cycles: uniform over one cycle,
+    // as the reference draws it, and none for the fundamental.
+    let randIni = MLXRandom.uniform(low: Float(0), high: Float(1), [f0Values.shape[0], f0Values.shape[2]])
     randIni[0..., 0] = MLXArray(0.0)
     radValues[0 ..< radValues.shape[0], 0, 0 ..< radValues.shape[2]] = radValues[0 ..< radValues.shape[0], 0, 0 ..< radValues.shape[2]] + randIni
 
