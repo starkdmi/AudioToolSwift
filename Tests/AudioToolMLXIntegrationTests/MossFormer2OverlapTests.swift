@@ -234,8 +234,10 @@ final class MossFormer2OverlapTests: MLXTestCase {
     func testHumDoesNotThumpAtTheEnds() {
         // 50 cycles, so that the end is at the same height as the start.
         let count = 48_000
-        let hum: [Float] = (0..<count).map {
-            Float(0.3 * sin(2 * Double.pi * 50 * Double($0) / 48000 + 1))
+        let radiansPerSecond = 2.0 * Double.pi * 50.0
+        let hum: [Float] = (0..<count).map { sample in
+            let phase = radiansPerSecond * Double(sample) / 48_000.0 + 1.0
+            return Float(0.3 * sin(phase))
         }
         let input: [Float] = zip(hum, noise(count)).map { $0 + 0.01 * $1 }
         var column = [Float](repeating: 0.05, count: bins)
