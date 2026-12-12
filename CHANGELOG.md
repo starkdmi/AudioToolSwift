@@ -258,6 +258,25 @@ the top heading until it ships.
   same checkpoint and no dither on either side, the port is as far with one
   epsilon as with the other, to 0.01 dB, on ten inputs of 4 to 20 s.
 
+- **MossFormer2 SE 48K ended a pass in zeros, and too loud just before them.**
+  The model masks an STFT that is not centred and takes whole frames only. An
+  input that does not end where a frame does lost what came after its last
+  whole frame, up to 383 samples: 6.75 s came back with 288 zeros at its end,
+  in the enhanced audio and in the background alike. And the last hop of any
+  input lay under a single frame, where the inverse divides by the edge of one
+  Hamming window, 0.08. On 4 s of a television soundtrack the last 8 ms of the
+  output stood at -13.9 dB, 11 dB above the 8 ms before them.
+
+  The STFT is now taken of the input with zeros after it, far enough for a
+  frame to start at every hop up to the last sample, and the frames the model
+  has no mask for take the mask of its last frame. The model is given the same
+  input as before. Every length ends in audio, that soundtrack at -28.4 dB,
+  and the samples before the added frames are the ones there were, to 2.4e-7.
+  ClearerVoice-Studio ends a pass the way the port did, so the last 32 to
+  40 ms are where the two now differ. Chunks are as they were, with a 4 s
+  limit and past 20 s: they give up their edges, and the last one ends in
+  padding. The levels were measured without dither.
+
 ### Changed
 
 - **MossFormer2 SE 48K enhances up to 20 s in one pass.** ClearerVoice-Studio
