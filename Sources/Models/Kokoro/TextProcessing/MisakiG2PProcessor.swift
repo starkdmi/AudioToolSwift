@@ -42,7 +42,21 @@ final class MisakiG2PProcessor : G2PProcessor {
   /// - Throws: `G2PProcessorError.processorNotInitialized` if `setLanguage(_:)` has not been called.
   func process(input: String) throws -> (String, [MToken]?) {
     guard let misaki else { throw G2PProcessorError.processorNotInitialized }
-    return misaki.phonemize(text: input)
+    // Kokoro has already split on LF. MisakiSwift treats other newline
+    // scalars as part of a word. Replace them with ordinary whitespace,
+    // keeping UTF-8 offsets intact for PhonemeChunker.moveRanges.
+    guard input.rangeOfCharacter(from: .newlines) != nil else {
+      return misaki.phonemize(text: input)
+    }
+    var line = ""
+    for scalar in input.unicodeScalars {
+      if CharacterSet.newlines.contains(scalar) {
+        line += String(repeating: " ", count: scalar.utf8.count)
+      } else {
+        line.unicodeScalars.append(scalar)
+      }
+    }
+    return misaki.phonemize(text: line)
   }
 }
 

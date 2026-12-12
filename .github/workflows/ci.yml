@@ -371,10 +371,12 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/kokoro-tests.log"
           swift test --filter KokoroDurationParityTests 2>&1 | tee "$log"
-          grep -Eq 'Test Case .*testEncoderAndRoundedDurationsAgainstPyTorch.* passed' "$log" || {
-            echo "::error::Kokoro duration parity did not run to completion"
-            exit 1
-          }
+          for test in testEncoderAndRoundedDurationsAgainstPyTorch testInlineSeparatorsKeepAllSevenTimedWords; do
+            if ! grep -Eq "Test Case .*KokoroDurationParityTests[ ./]${test}[^[:alnum:]_].* passed" "$log"; then
+              echo "::error::$test did not run to completion"
+              exit 1
+            fi
+          done
 
       # 84 tests: VAD, transcription including the chunk-boundary regression,
       # diarization, Sortformer, streaming and the SE pipelines. Two skip for want

@@ -2,7 +2,7 @@
 //  KokoroDurationParityTests.swift
 //  AudioToolMLXIntegrationTests
 //
-//  Isolate the duration encoder from pronunciation and decoder noise.
+//  Verify encoder durations and word timing with the Kokoro checkpoint.
 //
 
 import XCTest
@@ -24,11 +24,34 @@ final class KokoroDurationParityTests: IntegrationTestCase {
             matching: ["kokoro-v1_0.safetensors", "voices/af_heart.safetensors"])
     }
 
-    func testEncoderAndRoundedDurationsAgainstPyTorch() async throws {
+    private func modelAndVoice() async throws -> (KokoroTTS, MLXArray) {
         let root = try await weightsDirectory()
         let model = try KokoroTTS(modelPath: root.appendingPathComponent("kokoro-v1_0.safetensors"), g2p: .misaki)
         let voices = try MLX.loadArrays(url: root.appendingPathComponent("voices/af_heart.safetensors"))
         let voice = try XCTUnwrap(voices["voice"] ?? voices.values.first)
+        return (model, voice)
+    }
+
+    func testInlineSeparatorsKeepAllSevenTimedWords() async throws {
+        let (model, voice) = try await modelAndVoice()
+        let text = "One\rtwo\u{2028}three\u{2029}four\u{85}five\u{b}six\u{c}seven"
+        let (samples, result) = try model.generateAudio(voice: voice, language: .enUS, text: text)
+        XCTAssertFalse(samples.isEmpty)
+        XCTAssertTrue(samples.allSatisfy(\.isFinite))
+        let tokens = try XCTUnwrap(result)
+        XCTAssertEqual(tokens.map { String(text[$0.tokenRange]) },
+                       ["One", "two", "three", "four", "five", "six", "seven"])
+        var end = 0.0
+        for token in tokens {
+            let start = try XCTUnwrap(token.start_ts)
+            XCTAssertGreaterThanOrEqual(start, end)
+            end = try XCTUnwrap(token.end_ts)
+            XCTAssertGreaterThan(end, start)
+        }
+    }
+
+    func testEncoderAndRoundedDurationsAgainstPyTorch() async throws {
+        let (model, voice) = try await modelAndVoice()
 
         // "Yesterday she read the entire book before lunch." One token is
         // within 0.0005 frames of a rounding boundary in kokoro 0.9.4.

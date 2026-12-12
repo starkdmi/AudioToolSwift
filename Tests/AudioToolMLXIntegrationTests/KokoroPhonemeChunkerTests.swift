@@ -320,6 +320,28 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
         XCTAssertEqual(PhonemeChunker.lines(of: " \n\t\n"), [])
     }
 
+    func testInlineSeparatorsPreserveWordsAndSourceRanges() throws {
+        let processor = try G2PFactory.createG2PProcessor(engine: .misaki)
+        try processor.setLanguage(.enUS)
+        let reference = try processor.process(input: "One two three.")
+        let expected = try XCTUnwrap(reference.1)
+        XCTAssertEqual(expected.map(\.text), ["One", "two", "three", "."])
+        for separator in ["\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}", "\u{2028}\r\u{85}"] {
+            let text = "Café.\r\n  One\(separator)two three."
+            let lines = PhonemeChunker.lines(of: text)
+            XCTAssertEqual(lines.count, 2)
+            let line = try XCTUnwrap(lines.last)
+            let input = String(line)
+            let result = try processor.process(input: input)
+            let tokens = try XCTUnwrap(result.1)
+            let label = separator.debugDescription
+            XCTAssertEqual(tokens.map(\.text), expected.map(\.text), label)
+            XCTAssertEqual(PhonemeChunker.phonemes(of: tokens), PhonemeChunker.phonemes(of: expected), label)
+            PhonemeChunker.moveRanges(of: tokens, in: input, to: line.startIndex, of: text)
+            XCTAssertEqual(tokens.map { String(text[$0.tokenRange]) }, expected.map(\.text), label)
+        }
+    }
+
     func testOnlyLineFeedsStartAnotherPass() {
         for separator in ["\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}"] {
             let phrase = "One.\(separator)Two."

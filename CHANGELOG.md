@@ -16,8 +16,8 @@ the top heading until it ships.
 - Kokoro now gives the decoder the same phase convention as PyTorch at
   DC and Nyquist. Rounding in the FFT could previously shift a phase
   feature by almost a full turn.
-- Kokoro splits text on line feeds, including CRLF. A bare carriage return
-  or Unicode line separator no longer starts another synthesis pass.
+- Kokoro splits text on line feeds, including CRLF. Other line separators
+  act as spaces within a pass so MisakiSwift keeps the following word.
 
 ### Changed
 

@@ -170,9 +170,11 @@ pitch and the random excitation generated separately in normal synthesis.
 
 ### Text and duration
 
-The default line split follows Kokoro's `\n+` pattern. CRLF contains a line
-feed, while a bare carriage return and Unicode line separators stay within
-the same pass.
+The default line split follows Kokoro's `\n+` pattern, including the LF in
+CRLF. Within a line, Kokoro gives MisakiSwift spaces for bare CR, vertical
+tab, form feed, NEL, U+2028 and U+2029. This keeps the words on either
+side distinct without starting another synthesis pass. The replacement
+preserves UTF-8 offsets for word timestamps.
 
 MisakiSwift `1.0.5-static.2` treats a single fractional digit as tenths of
 the currency unit. It reads `$1.5` as “one dollar and fifty cents”. Python
