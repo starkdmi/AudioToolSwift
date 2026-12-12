@@ -1,0 +1,14 @@
+# CPU reference on Apple Silicon, Python 3.11
+torch==2.6.0
+torchaudio==2.6.0
+torchinfo==1.8.0
+rotary-embedding-torch==0.9.1
+einops==0.8.1
+numpy==2.1.3
+scipy==1.13.1
+librosa==0.11.0
+soundfile==0.13.1
+numba==0.61.0
+joblib==1.4.2
+pydub==0.25.1
+PyYAML==6.0.2

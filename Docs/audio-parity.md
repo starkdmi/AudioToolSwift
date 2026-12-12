@@ -39,8 +39,8 @@ The reference was ClearerVoice-Studio `6b3774dc79c46ae8bed2a4fa5f706f0ac8c75c61`
 torch and torchaudio 2.6.0 on CPU, with the original FP32 checkpoint.
 Both sides used identical 48 kHz mono float samples without normalization
 and identical per-frame Kaldi dither (unit scale). Normal inference draws
-fresh noise. The test uses a 30 s television recording repeated to 120 s
-and takes prefixes, so these cases test length boundaries on one recording.
+fresh noise. This local run used prefixes of a 30 s television recording
+repeated to 120 s, so these cases test length boundaries on one recording.
 
 The table reports the **largest absolute sample error** over each group.
 The pipeline, mixed-length array batch, provider and concatenated
@@ -61,19 +61,32 @@ intermediate met a `1e-5` maximum absolute error limit. The smaller
 [CI diagnostic](../Tests/AudioToolMLXIntegrationTests/MossFormer2ParityTests.swift)
 checks 64 positions per stage with dither off and upstream reconstruction.
 
+On the separate speech fixture used in CI, a local run with SwiftAudio
+1.6.2 measured a peak FP32 waveform error of `1.617e-6` over all 64
+comparisons and a peak streaming versus buffered difference of `1.193e-7`.
+The first 4 s measured 139.40 dB for features and 115.80 dB for the mask.
+
 ### Reproduce the waveform check
 
-Use the upstream checkout above with its model dependencies, including
-`torchinfo`, and a raw little-endian FP32 mono recording at 48 kHz.
+The [model-backed CI job](../.github/workflows/ci.yml) uses the tracked
+[48 kHz speech fixture](../Tests/AudioToolFluidAudioTests/Fixtures/test_48k.wav)
+and the [original FP32 checkpoint](https://huggingface.co/alibabasglab/MossFormer2_SE_48K/tree/eff8c97925c8bec812af707814b3e5d777fd4503).
+It checks the checkpoint's SHA-256 before loading it, caches the generated
+reference files, and requires passing results for both the shared-dither
+stages and the whole FP32 waveform. Skipping either fails that job.
+
+Use the upstream checkout above and Python 3.11. For other inputs, supply
+48 kHz mono PCM16 WAV or raw little-endian FP32 samples.
 The [generator](../Scripts/mossformer2-reference.py) repeats short recordings,
 runs the stock decoder with seed 1 for each input, and independently replays
 the same draws using a CPU generator. The model hook only records features
 and masks. Generate files outside the repository.
 
 ```bash
+python3 -m pip install -r Scripts/mossformer2-requirements.txt
 python3 Scripts/mossformer2-reference.py \
   "$CLEARERVOICE_STUDIO" "$CHECKPOINT/last_best_checkpoint.pt" \
-  "$INPUT_F32" "$REFERENCE_DIR"
+  Tests/AudioToolFluidAudioTests/Fixtures/test_48k.wav "$REFERENCE_DIR"
 
 swift build --build-tests
 ./Scripts/build_mlx_metallib.sh debug
@@ -87,8 +100,8 @@ RUN_INTEGRATION_TESTS=1 \
 The [full tests](../Tests/AudioToolMLXIntegrationTests/MossFormer2WaveformTests.swift)
 cover 4 s, 4 s plus 1, 192 or 383 samples, 9.9, 10, 20, 20 plus one sample,
 20.5, 21.75, 22, 25, 30 and 120 s. Check that `testSharedDitherStages` and
-`testWholeWaveformFP32` actually ran. They skip without the reference
-directory. The FP16 report also needs the second weights path.
+`testWholeWaveformFP32` actually ran. Locally they skip without the
+reference directory. The optional FP16 report needs the second weights path.
 
 ## Kokoro and Misaki
 

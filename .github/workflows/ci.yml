@@ -223,8 +223,8 @@ jobs:
   #
   # Scope is what a runner can actually do: the FluidAudio suites read tracked
   # CC0/CC-BY fixtures and download their own models, and the CLI smoke test runs
-  # FRCRN end to end. MossFormer2 SE uses synthetic input and the pinned FP32
-  # checkpoint, so these tests also run without the sibling research checkout.
+  # FRCRN end to end. MossFormer2 SE compares the tracked 48 kHz speech fixture
+  # against ClearerVoice-Studio with pinned FP32 checkpoints and shared dither.
   integration:
     name: Model-backed tests
     runs-on: macos-26
@@ -307,11 +307,61 @@ jobs:
       - name: Probe Metal execution
         run: swift test --filter MLXSTFTRoundTripTests
 
+      # Reuse only an exact match. Changes to either upstream pin below,
+      # the generator, its environment or the recording require a fresh run.
+      - name: Cache MossFormer2 SE reference tensors
+        id: se-reference
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/se-reference
+          key: se-reference-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml', 'Scripts/mossformer2-reference.py', 'Scripts/mossformer2-requirements.txt', 'Tests/AudioToolFluidAudioTests/Fixtures/test_48k.wav') }}
+
+      - name: Check out the upstream SE decoder
+        if: steps.se-reference.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: modelscope/ClearerVoice-Studio
+          ref: 6b3774dc79c46ae8bed2a4fa5f706f0ac8c75c61
+          path: .build/ClearerVoice-Studio
+          sparse-checkout: clearvoice/clearvoice
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        if: steps.se-reference.outputs.cache-hit != 'true'
+        with:
+          python-version: "3.11"
+
+      - name: Generate SE waveforms with unmodified PyTorch
+        if: steps.se-reference.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          checkpoint="$RUNNER_TEMP/last_best_checkpoint.pt"
+          curl -fsSL --retry 3 -o "$checkpoint" \
+            https://huggingface.co/alibabasglab/MossFormer2_SE_48K/resolve/eff8c97925c8bec812af707814b3e5d777fd4503/last_best_checkpoint.pt
+          echo "03692b9f773bbd6bb43b9c5a41f96b1e28affd66e13796b7bec66ad3d8b227c6  $checkpoint" | shasum -a 256 -c -
+          python -m venv "$RUNNER_TEMP/se-env"
+          "$RUNNER_TEMP/se-env/bin/python" -m pip install -r Scripts/mossformer2-requirements.txt
+          "$RUNNER_TEMP/se-env/bin/python" Scripts/mossformer2-reference.py \
+            .build/ClearerVoice-Studio "$checkpoint" \
+            Tests/AudioToolFluidAudioTests/Fixtures/test_48k.wav "$RUNNER_TEMP/se-reference"
+
       - name: MossFormer2 SE parity and long recordings
         env:
           RUN_INTEGRATION_TESTS: "1"
           AUDIOTOOL_DOWNLOAD_MOSSFORMER2_SE: "1"
-        run: swift test --filter MossFormer2LongAudioModelTests
+          AUDIOTOOL_MOSSFORMER2_SE_REFERENCE: ${{ runner.temp }}/se-reference
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/se-tests.log"
+          swift test --filter MossFormer2LongAudioModelTests 2>&1 | tee "$log"
+          # XCTest reports a skipped or empty suite as success. Require a
+          # passing case for both FP32 gates. FP16 is a separate local report.
+          for test in testSharedDitherStages testWholeWaveformFP32; do
+            if ! grep -Eq "Test Case .*MossFormer2LongAudioModelTests[ ./]${test}[^[:alnum:]_].* passed" "$log"; then
+              echo "::error::$test did not run to completion"
+              exit 1
+            fi
+          done
 
       # 84 tests: VAD, transcription including the chunk-boundary regression,
       # diarization, Sortformer, streaming and the SE pipelines. Two skip for want

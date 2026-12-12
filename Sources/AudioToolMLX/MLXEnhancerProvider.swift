@@ -52,10 +52,10 @@ public actor MossFormer2SE48KProvider: SpeechEnhancer {
     /// pins. This is the design built from that preset's published specification:
     /// see ``AudioToolCore/ResamplingQuality/soxrHQSpecification``.
     ///
-    /// Against the model's output for input resampled by soxr HQ itself, on four
-    /// clips at 16 to 44.1 kHz: 61 to 75 dB with this, which is as close as two runs
-    /// of the model on one input come to each other (60 to 77 dB), and 39 to 72 dB
-    /// with the `kaiser_best` filter it had before.
+    /// The resampler can change the enhanced output more than dither alone.
+    /// In a 0.2.1 comparison against soxr HQ, output SNR was 62.5 dB for a
+    /// 16 kHz clip and 78.2 dB for a 44.1 kHz clip. Repeating inference on
+    /// identical inputs gave 72.3 dB and 89.5 dB, respectively.
     public nonisolated var preferredResamplingQuality: AudioToolCore.ResamplingQuality { .soxrHQSpecification }
     public nonisolated let outputChannels: Int = 1
     public nonisolated let minChunkSize: Int = 9600   // 0.2s at 48kHz

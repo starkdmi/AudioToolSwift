@@ -20,7 +20,8 @@ the top heading until it ships.
   upstream's zero-fill of incomplete hops in one-pass audio.
 - ScaleNorm's default epsilon now matches upstream at `1e-5`.
   [Waveform tests](Docs/audio-parity.md) compare every sample using the
-  same Kaldi dither draws as PyTorch.
+  same Kaldi dither draws as PyTorch through SwiftAudio 1.6.2. CI requires
+  the intermediate checks and a maximum FP32 waveform error of `1e-5`.
 
 ## 0.2.1 — 2026-12-12
 
@@ -588,10 +589,10 @@ the top heading until it ships.
   | MossFormerGAN, six clips | 18-36 dB | 50-63 dB | 9-34 dB |
   | MossFormer2 SE 48K, four clips | 39-72 dB | 61-75 dB | 41-67 dB |
 
-  Two runs of MossFormer2 SE on one input are themselves 60-77 dB apart, so
-  its row is at what the model repeats. Of the sixteen cases, the new filter is
-  the closest of the three in fifteen; in the other, the three are within that
-  repeatability of each other.
+  The new filter was closest in fifteen of the sixteen cases. A later check
+  on 0.2.1 found that the overlapping SNR ranges in this experiment had
+  obscured a difference. On two MossFormer2 SE clips, SNR against soxr HQ
+  was 9.8 and 11.3 dB lower than for repeated inference on identical inputs.
 
   `audio-tool` follows: its `frcrn`, `frcrn-bg`, `se48k`, `se48k-bg` and
   `streaming_verify` modes read a file at its own rate and convert with the

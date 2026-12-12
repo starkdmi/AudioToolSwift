@@ -1,13 +1,14 @@
 """Generate 48 kHz FP32 reference files for MossFormer2WaveformTests.
 
 Provide a ClearerVoice-Studio checkout, the original last_best_checkpoint.pt,
-mono little-endian float32 samples at 48 kHz, and an output directory.
+mono 48 kHz audio (PCM16 WAV or raw little-endian float32), and an output directory.
 ClearerVoice's decode_one_audio and torchaudio's fbank run unchanged.
 """
 
 import argparse
 import sys
 import types
+import wave
 from pathlib import Path
 
 import numpy as np
@@ -73,7 +74,13 @@ def main():
     torch.set_num_threads(4)
     print(f"torch {torch.__version__}, torchaudio {torchaudio.__version__}, CPU, seed {SEED}")
     model, args, decode = load_model(options.checkout / "clearvoice/clearvoice", options.checkpoint)
-    x = np.fromfile(options.input, dtype="<f4", count=max(LENGTHS))
+    if options.input.suffix.lower() == ".wav":
+        with wave.open(str(options.input)) as source:
+            if (source.getframerate(), source.getnchannels(), source.getsampwidth()) != (48000, 1, 2):
+                parser.error("Expected a mono 48 kHz PCM16 WAV")
+            x = np.frombuffer(source.readframes(max(LENGTHS)), dtype="<i2").astype(np.float32) / 32768.0
+    else:
+        x = np.fromfile(options.input, dtype="<f4", count=max(LENGTHS))
     if x.size == 0 or not np.isfinite(x).all():
         parser.error("Provide finite audio samples")
     x = np.resize(x, max(LENGTHS))
@@ -91,11 +98,11 @@ def main():
                 output = decode_with_stages(model, decode, args, audio, out)
             else:
                 output = decode(model, torch.device("cpu"), audio[None], args)
-            wave = np.asarray(output, dtype="<f4")[:n]
-            if wave.shape != (n,) or not np.isfinite(wave).all():
+            waveform = np.asarray(output, dtype="<f4")[:n]
+            if waveform.shape != (n,) or not np.isfinite(waveform).all():
                 raise ValueError(f"Invalid reference at length {n}")
-            wave.tofile(out / f"{n}-{extra}.pt")
-            print(n, extra, "tail peak", abs(wave[-24000:]).max(), flush=True)
+            waveform.tofile(out / f"{n}-{extra}.pt")
+            print(n, extra, "tail peak", abs(waveform[-24000:]).max(), flush=True)
 
 
 if __name__ == "__main__":
