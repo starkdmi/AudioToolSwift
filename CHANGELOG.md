@@ -277,6 +277,21 @@ the top heading until it ships.
   limit and past 20 s: they give up their edges, and the last one ends in
   padding. The levels were measured without dither.
 
+- **MossFormer2 SE 48K began its output too loud.** The first hop of an input
+  lies under a single frame as the last one did, and is divided by the same
+  edge of one window. On 4 s of a television soundtrack the first 8 ms of the
+  output stood at -14.0 dB where it settles at -35.4 dB, and the background
+  that `processWithBackground` returns began at -7.0 dB, 5 dB above the input
+  itself.
+
+  The STFT is now taken with zeros in front of the input as well, for four
+  frames more, and those frames take the mask of the first frame the model
+  saw. The first 8 ms of that clip are at -24.7 dB and the next at -34.1 dB,
+  and its background begins at -14.2 dB. Only the first 32 ms change. This is
+  the one place where chunked output changes too, with a 4 s limit and past
+  20 s, because the first chunk keeps its start. ClearerVoice-Studio begins a
+  pass the way the port did. The levels were measured without dither.
+
 ### Changed
 
 - **MossFormer2 SE 48K enhances up to 20 s in one pass.** ClearerVoice-Studio
