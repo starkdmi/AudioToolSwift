@@ -2,7 +2,7 @@
 //  MossFormer2OverlapTests.swift
 //  AudioToolMLXIntegrationTests
 //
-//  The end of one pass of MossFormer2 SE: every sample under a full set of frames
+//  The ends of one pass of MossFormer2 SE: every sample under a full set of frames
 //
 
 import XCTest
@@ -14,12 +14,13 @@ import MLX
 /// Hermetic: no checkpoint, no network. The model is replaced by a mask written here.
 ///
 /// MossFormer2 SE masks an STFT that is not centred, so only whole frames are taken
-/// and the last window of the input lies under fewer frames than its middle. Taken
-/// back to a signal as it stands, the output is zeros from the last whole frame to
-/// the end of the input, and before that it is divided by the edge of a single
-/// Hamming window, 0.08, which raises whatever a masked frame holds there. The
-/// pipeline extends the input so that a frame starts at every hop up to its last
-/// sample, and gives those frames the mask of the last one the model saw.
+/// and the first and the last window of the input lie under fewer frames than its
+/// middle. Taken back to a signal as it stands, the output is zeros from the last
+/// whole frame to the end of the input, and its first and last hop are divided by the
+/// edge of a single Hamming window, 0.08, which raises whatever a masked frame holds
+/// there. The pipeline puts zeros around the input so that a frame starts at every
+/// hop from the first that reaches the first sample to the last sample, and gives
+/// those frames the mask of the nearest one the model saw.
 final class MossFormer2OverlapTests: MLXTestCase {
 
     private let winLen = 1920
@@ -48,7 +49,7 @@ final class MossFormer2OverlapTests: MLXTestCase {
     private func masked(_ samples: [Float], by maskOfFrames: (Int) -> MLXArray) -> [Float] {
         let window = hamming()
         let audio = MLXArray(samples)
-        let extendedAudio = MossFormer2Pipeline.extendedForCompleteOverlap(audio, args: args)
+        let (extendedAudio, lead) = MossFormer2Pipeline.extendedForCompleteOverlap(audio, args: args)
         var (real, imag) = stft(
             extendedAudio, nFFT: winLen, hopLength: hop, winLength: winLen, window: window, center: false)
         if real.ndim == 3 {
@@ -56,13 +57,14 @@ final class MossFormer2OverlapTests: MLXTestCase {
             imag = imag[0]
         }
         let modelFrames = 1 + (samples.count - winLen) / hop
-        let mask = MossFormer2Pipeline.extended(maskOfFrames(modelFrames), toFrames: real.dim(-1))
+        let mask = MossFormer2Pipeline.extended(
+            maskOfFrames(modelFrames), leading: lead / hop, toFrames: real.dim(-1))
         let output = istft(
             real: (real * mask).expandedDimensions(axis: 0),
             imag: (imag * mask).expandedDimensions(axis: 0),
             nFFT: winLen, hopLength: hop, winLength: winLen, window: window, center: false,
             length: extendedAudio.dim(-1)
-        ).squeezed(axis: 0)[0..<samples.count]
+        ).squeezed(axis: 0)[lead..<(lead + samples.count)]
         return output.asArray(Float.self)
     }
 
@@ -71,36 +73,60 @@ final class MossFormer2OverlapTests: MLXTestCase {
         return 10 * log10(max(power, 1e-20))
     }
 
-    func testExtendedLengthStartsAFrameAtEveryHop() {
-        func length(_ count: Int) -> Int {
-            MossFormer2Pipeline.lengthForCompleteOverlap(count, winLen: 1920, winInc: 384)
+    /// How many frames an STFT without centring takes of `length` samples.
+    private func frames(_ length: Int) -> Int {
+        1 + (length - winLen) / hop
+    }
+
+    func testExtensionStartsAFrameAtEveryHop() {
+        func extension_(_ count: Int) -> [Int] {
+            let (lead, trail) = MossFormer2Pipeline.overlapExtension(of: count, winLen: 1920, winInc: 384)
+            return [lead, trail]
         }
-        // A whole number of hops, 4 s: 500 frames where there were 496.
-        XCTAssertEqual(length(192_000), 193_536)
-        // 6.75 s is 843 hops and 288 samples: 844 frames where there were 839.
-        XCTAssertEqual(length(324_000), 325_632)
+        // Four frames reach the first sample from in front of it: 1536 zeros there.
+        // 4 s is a whole number of hops, and takes as many behind: 504 frames where
+        // there were 496.
+        XCTAssertEqual(extension_(192_000), [1536, 1536])
+        XCTAssertEqual(frames(1536 + 192_000 + 1536), 504)
+        XCTAssertEqual(frames(192_000), 496)
+        // 6.75 s is 843 hops and 288 samples: 848 frames where there were 839.
+        XCTAssertEqual(extension_(324_000), [1536, 1632])
+        XCTAssertEqual(frames(1536 + 324_000 + 1632), 848)
+        XCTAssertEqual(frames(324_000), 839)
         // One sample into a new hop starts one more frame.
-        XCTAssertEqual(length(192_001), 193_920)
-        XCTAssertEqual(length(1920), 3456)
+        XCTAssertEqual(extension_(192_001), [1536, 1919])
+        XCTAssertEqual(extension_(1920), [1536, 1536])
         // Shorter than a window there is no frame to extend from.
-        XCTAssertEqual(length(1919), 1919)
-        XCTAssertEqual(length(0), 0)
+        XCTAssertEqual(extension_(1919), [0, 0])
+        XCTAssertEqual(extension_(0), [0, 0])
+
+        // A hop that does not divide the window: 400 samples every 160.
+        let (lead, trail) = MossFormer2Pipeline.overlapExtension(of: 1000, winLen: 400, winInc: 160)
+        XCTAssertEqual(lead, 320)
+        XCTAssertEqual(trail, 360)
     }
 
-    func testMaskTakesItsLastFrameForTheFramesAfterIt() {
+    func testMaskTakesTheNearestFrameTheModelSaw() {
         let mask = MLXArray([Float]([1, 2, 3, 10, 20, 30])).reshaped(2, 3)
-        let extended = MossFormer2Pipeline.extended(mask, toFrames: 5)
-        XCTAssertEqual(extended.shape, [2, 5])
-        let expected: [Float] = [1, 2, 3, 3, 3, 10, 20, 30, 30, 30]
+        let extended = MossFormer2Pipeline.extended(mask, leading: 2, toFrames: 7)
+        XCTAssertEqual(extended.shape, [2, 7])
+        let expected: [Float] = [1, 1, 1, 2, 3, 3, 3, 10, 10, 10, 20, 30, 30, 30]
         XCTAssertEqual(extended.asArray(Float.self), expected)
-        XCTAssertEqual(MossFormer2Pipeline.extended(mask, toFrames: 3).shape, [2, 3])
-        XCTAssertEqual(MossFormer2Pipeline.extended(mask, toFrames: 2).shape, [2, 3])
+
+        let behindOnly = MossFormer2Pipeline.extended(mask, leading: 0, toFrames: 5)
+        let expectedBehind: [Float] = [1, 2, 3, 3, 3, 10, 20, 30, 30, 30]
+        XCTAssertEqual(behindOnly.asArray(Float.self), expectedBehind)
+
+        XCTAssertEqual(MossFormer2Pipeline.extended(mask, leading: 0, toFrames: 3).shape, [2, 3])
+        // Never more frames than it is asked for.
+        XCTAssertEqual(MossFormer2Pipeline.extended(mask, leading: 0, toFrames: 2).shape, [2, 2])
+        XCTAssertEqual(MossFormer2Pipeline.extended(mask, leading: 2, toFrames: 4).shape, [2, 4])
     }
 
-    /// A mask that lets everything through returns the input, to its last sample.
-    /// Without the extension the last 32 samples here, past the last whole frame,
-    /// come back as zeros.
-    func testUnitMaskReturnsTheInputToItsLastSample() {
+    /// A mask that lets everything through returns the input, from its first sample
+    /// to its last. Without the extension the last 32 samples here, past the last
+    /// whole frame, come back as zeros.
+    func testUnitMaskReturnsTheInput() {
         // 52 hops and 32 samples.
         let input = noise(20_000)
         let output = masked(input) { frames in MLXArray.ones([self.bins, frames]) }
@@ -115,20 +141,22 @@ final class MossFormer2OverlapTests: MLXTestCase {
     }
 
     /// A mask that differs from bin to bin and from frame to frame, as a model's
-    /// does: the output is as loud in its last hop as in its middle. Without the
-    /// extension the last hop is 8.7 dB up, through the division by one window's
-    /// edge.
-    func testEndIsNoLouderThanTheMiddle() {
+    /// does: the output is as loud in its first and in its last hop as in its
+    /// middle. Without the zeros in front the first hop is 7.9 dB up, and without
+    /// those behind the last hop 8.7 dB, through the division by one window's edge.
+    func testEndsAreNoLouderThanTheMiddle() {
         let input = noise(48_000)
         let output = masked(input) { frames in
             let values: [Float] = self.noise(self.bins * frames, seed: 7).map { 0.5 + 0.5 * $0 }
             return MLXArray(values).reshaped(self.bins, frames)
         }
         let middle = level(output[24_000..<24_384])
-        let end = level(output[(48_000 - 384)...])
-        let rise = end - middle
-        XCTAssertTrue(rise.isFinite)
-        XCTAssertLessThan(rise, 3)
-        XCTAssertGreaterThan(rise, -3)
+        let start = level(output[0..<384]) - middle
+        let end = level(output[(48_000 - 384)...]) - middle
+        XCTAssertTrue(start.isFinite && end.isFinite)
+        XCTAssertLessThan(start, 3)
+        XCTAssertGreaterThan(start, -3)
+        XCTAssertLessThan(end, 3)
+        XCTAssertGreaterThan(end, -3)
     }
 }

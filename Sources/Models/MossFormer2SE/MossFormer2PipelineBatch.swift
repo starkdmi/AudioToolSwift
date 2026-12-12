@@ -236,9 +236,10 @@ extension MossFormer2Pipeline {
         // Process STFT for entire batch at once
         let window = createWindow(type: args.winType, length: args.winLen)
         
-        // Scale entire batch, and extend it so that the overlap is complete at the
-        // end: see `lengthForCompleteOverlap`.
-        let scaledBatch = Self.extendedForCompleteOverlap(audioBatch * Self.MAX_WAV_VALUE, args: args)
+        // Scale entire batch, and extend it so that the overlap is complete at both
+        // ends: see `overlapExtension`.
+        let (scaledBatch, lead) = Self.extendedForCompleteOverlap(
+            audioBatch * Self.MAX_WAV_VALUE, args: args)
         
         // Batch STFT
         let (batchReal, batchImag) = stft(
@@ -254,26 +255,13 @@ extension MossFormer2Pipeline {
         // predMasks shape: [B, T, F], need to transpose to [B, F, T]
         let batchMasks = predMasks.transposed(0, 2, 1)
         
-        // Trim masks or spectra to match dimensions if needed
-        let timeFrames = batchReal.shape[2]
-        let maskFrames = batchMasks.shape[2]
-        
-        let alignedReal: MLXArray
-        let alignedImag: MLXArray
-        let alignedMasks: MLXArray
-        
-        if maskFrames > timeFrames {
-            alignedReal = batchReal
-            alignedImag = batchImag
-            alignedMasks = batchMasks[0..., 0..., 0..<timeFrames]
-        } else {
-            // The frames that complete the overlap take the mask of the last frame
-            // the model saw.
-            alignedReal = batchReal
-            alignedImag = batchImag
-            alignedMasks = Self.extended(batchMasks, toFrames: timeFrames)
-        }
-        
+        // The frames that complete the overlap take the mask of the nearest frame
+        // the model saw.
+        let alignedReal = batchReal
+        let alignedImag = batchImag
+        let alignedMasks = Self.extended(
+            batchMasks, leading: lead / args.winInc, toFrames: batchReal.shape[2])
+
         // Apply masks
         let maskedReal = alignedReal * alignedMasks
         let maskedImag = alignedImag * alignedMasks
@@ -296,8 +284,8 @@ extension MossFormer2Pipeline {
         
         var enhancedAudios: [MLXArray] = []
         for i in 0..<batchSize {
-            // Extract and trim to original length
-            let audio = scaledOutput[i, 0..<originalLengths[i]]
+            // What lies after the zeros in front, to the original length
+            let audio = scaledOutput[i, lead..<(lead + originalLengths[i])]
             enhancedAudios.append(audio)
         }
         
