@@ -80,7 +80,7 @@ public class MossFormerM2: Module, MossFormerVariant {
         )
         
         // Layer normalization
-        self.norm = LayerNorm(dimensions: dModel, eps: 1e-8)
+        self.norm = LayerNorm(dimensions: dModel, eps: 1e-6)
         
         super.init()
     }
