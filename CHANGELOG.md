@@ -3,7 +3,14 @@
 Notable changes per release. Dates are the tag date; unreleased work sits under
 the top heading until it ships.
 
-## 0.2.1 — unreleased
+## 0.2.1 — 2026-12-12
+
+### Tests
+
+- [PyTorch parity tests](Docs/audio-parity.md) cover Kokoro's duration encoder
+  and MossFormer2 SE's features, mask and waveform. The model-backed CI job
+  also checks the end of long recordings through the standalone, batch and
+  streaming paths with the FP32 SE checkpoint.
 
 ### Fixed
 
