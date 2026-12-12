@@ -85,6 +85,10 @@ func interpolate1d(
       x = MLXArray(0 ..< outputSize).asType(.float32) * (Float(inputWidth) / Float(outputSize))
       if alignCorners != true {
         x = x + 0.5 * (Float(inputWidth) / Float(outputSize)) - 0.5
+        // Going up, the first outputs lie before the centre of the first input
+        // sample, at a negative position. PyTorch holds the first sample there.
+        // Left negative, the position floors to index -1, which is the last sample.
+        x = MLX.maximum(x, 0)
       }
     }
   }

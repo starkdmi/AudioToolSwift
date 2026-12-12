@@ -342,6 +342,24 @@ the top heading until it ships.
   by 59 to 63 dB below the signal, and its log-mel distance to PyTorch's stays
   at 0.61 dB.
 
+- **Kokoro's harmonic source began an utterance on the wrong phase.** `SineGen`
+  averages the pitch over each 300-sample frame, sums the frames into a phase
+  and brings the phase back to the sample rate by linear interpolation. The
+  first 150 samples lie before the centre of the first frame, and PyTorch holds
+  the first value there. The port reached for the frame before the first,
+  which is the last one, so for 6 ms every harmonic ran from the phase the
+  utterance ends on back to the first. Those samples are multiplied by the
+  voiced flag, so it took an utterance that opens voiced to hear it: ten test
+  sentences, which all open unvoiced, come out the same sample for sample.
+  The first value is now held, and the sines are tested against those of
+  `kokoro` 0.9.4 on a rising pitch.
+
+  The random phase each overtone starts from is drawn uniformly over a cycle,
+  as the reference draws it, where it was drawn from a normal distribution.
+  Neither draw reaches the output, here or in the reference: it is added to
+  the first sample of the pitch, and the frame average reads samples 149 and
+  150 of each frame.
+
 ### Changed
 
 - **MossFormer2 SE 48K enhances up to 20 s in one pass.** ClearerVoice-Studio
