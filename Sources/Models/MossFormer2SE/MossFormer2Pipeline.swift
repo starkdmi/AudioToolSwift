@@ -192,7 +192,7 @@ public class MossFormer2Pipeline {
         
         // Decode audio through model
         let decodeStart = Date()
-        let enhancedAudio = try decodeOneAudio(model: model, inputs: audio, args: configuration.args)
+        let enhancedAudio = try decode(audio).enhanced
         eval(enhancedAudio) // MARK: eval for fair timing
         let decodeEnd = Date()
         
@@ -212,160 +212,105 @@ public class MossFormer2Pipeline {
         return enhancedAudio
     }
     
-    /// Pure MLX implementation of the audio decoding function
-    private func decodeOneAudio(
-        model: TestNet,
-        inputs: MLXArray,
-        args: PipelineConfiguration.Args
-    ) throws -> MLXArray {
-        // Extract the first element from the input tensor
-        var inputArray = inputs
-        if inputs.ndim == 2 {
-            inputArray = inputs[0, 0...]
-        }
-        
-        let inputLen = inputArray.shape[0]
-        
-        // Clean any potential NaN values
-        inputArray = MLX.where(MLX.isNaN(inputArray), MLXArray(0.0), inputArray)
-        
-        // NOTE: Audio scaling is done in processShortAudio/processLongAudio
-        // to match Python implementation which scales just before fbank computation
-        
-        // Check if input length exceeds the defined threshold for online decoding
-        if Double(inputLen) > Double(args.samplingRate) * args.oneTimeDecodeLength {  // 20 seconds
-            // Process long audio in segments
-            return try processLongAudio(
-                model: model,
-                audio: inputArray,
-                args: args
-            )
-        } else {
-            // Process the entire audio at once
-            return try processShortAudio(
-                model: model,
-                audio: inputArray,
-                args: args
-            )
-        }
-    }
-    
-    // MARK: - The ends of a pass
+    /// Replay Kaldi noise in parity tests, indexed from zero for each recording.
+    package typealias DitherSource = @Sendable (_ frames: Int, _ pass: Int) throws -> MLXArray
+    package var ditherSource: DitherSource?
 
-    /// How many zeros an input is given in front and behind for the STFT to put its
-    /// first and its last samples under as many frames as its middle.
-    ///
-    /// The STFT here is not centred, as in the reference: frame `k` covers `winLen`
-    /// samples from `k * winInc`, and only whole frames are taken. So the first and
-    /// the last `winLen - winInc` samples lie under fewer frames than the five that
-    /// cover the middle, and the samples after the last whole frame under none. The
-    /// inverse divides by the sum of the squared windows over a sample, which at
-    /// either end is one window's edge, 0.08 for a Hamming window. A masked frame is
-    /// not small at its edges the way a windowed one is, so the division raises what
-    /// it holds there, and from the last whole frame to the end of the input there
-    /// is nothing to divide: the output is zeros.
-    ///
-    /// With `lead` zeros in front, a frame starts at every hop from the first one
-    /// that reaches the first sample, and with `trail` zeros behind, at every hop up
-    /// to the last sample. `lead` is a whole number of hops, so the frames the model
-    /// predicted a mask for stay where they were. `extended(_:leading:toFrames:)`
-    /// gives the others a mask, and keeps the step from the zeros out of the output.
-    ///
-    /// An input shorter than a window has no frame, and is not extended.
-    internal static func overlapExtension(
-        of length: Int, winLen: Int, winInc: Int
-    ) -> (lead: Int, trail: Int) {
-        guard length >= winLen, winInc > 0 else { return (0, 0) }
-        let lead = (winLen - 1) / winInc * winInc
-        let complete = (length - 1) / winInc * winInc + winLen
-        return (lead, max(0, complete - length))
+    struct Window {
+        let source: Range<Int>
+        let padding: Int
+        let kept: Range<Int>
     }
 
-    /// Invert the non-centred spectrum [batch, bins, frames] over all complete
-    /// frames. The caller trims the overlap extension back to the input.
-    internal static func inverseSTFT(
-        real: MLXArray, imag: MLXArray, window: MLXArray, hop: Int
-    ) -> MLXArray {
-        AudioUtils.istft(
-            real: real, imag: imag, nFFT: window.size, hopLength: hop, window: window, center: false)
-    }
-
-    /// `scaledAudio` between the zeros of `overlapExtension`, along its last axis,
-    /// and how many of them are in front.
-    internal static func extendedForCompleteOverlap(
-        _ scaledAudio: MLXArray, args: PipelineConfiguration.Args
-    ) -> (audio: MLXArray, lead: Int) {
-        let (lead, trail) = overlapExtension(
-            of: scaledAudio.dim(-1), winLen: args.winLen, winInc: args.winInc)
-        guard lead > 0 || trail > 0 else { return (scaledAudio, 0) }
-        var widths = [IntOrPair](repeating: IntOrPair(0), count: scaledAudio.ndim)
-        widths[scaledAudio.ndim - 1] = IntOrPair([lead, trail])
-        return (MLX.padded(scaledAudio, widths: widths), lead)
-    }
-
-    /// The lowest bins, in which the frames that complete the overlap pass nothing.
-    ///
-    /// Those frames hold the step from the zeros around the input to the input
-    /// itself, and a step is a constant over part of a frame. Under a Hamming window
-    /// a constant falls in bins 0 and 1.
-    internal static let closedBinsInAddedFrames = 2
-
-    /// `mask`, whose last two axes are frequency and time, with its first frame
-    /// `leading` times in front of it and its last frame after it up to `frames` in
-    /// all, and with nothing let through in the lowest bins of the frames added.
-    ///
-    /// The model predicts a mask for each whole frame of its input. The frames that
-    /// complete the overlap reach from the zeros in front into the input's first
-    /// window, and from its last window into the zeros behind. They take the mask of
-    /// the nearest frame the model saw, in every bin but the lowest.
-    ///
-    /// The lowest bins are closed because of what those frames hold that no frame
-    /// of the model's does: the input beginning and ending. An input with a low
-    /// tone in it, such as mains hum, rarely begins or ends where the tone crosses
-    /// zero, so against the zeros it begins and ends at a step. The model has no
-    /// say there: its mask is for frames in which the tone carries on. Where speech
-    /// is present it closes the lowest bins itself. Where there is none it leaves
-    /// them open, 0.92 at 0 Hz and 0.66 at 25 Hz on a soundtrack with a 50 Hz hum
-    /// that it took out at 50 and 75 Hz, and the step came through those two bins
-    /// as a thump over the first and the last 8 ms of the output.
-    internal static func extended(_ mask: MLXArray, leading: Int, toFrames frames: Int) -> MLXArray {
-        let predicted = mask.dim(-1)
-        guard predicted > 0 else { return mask }
-        let trailing = frames - leading - predicted
-        guard leading > 0 || trailing > 0 else {
-            // Never more frames than the spectrum it is applied to.
-            return predicted > frames ? mask[.ellipsis, 0..<frames] : mask
+    /// An empty source denotes silence left by the reference decoder.
+    static func windows(
+        count: Int, configuration: PipelineConfiguration, directLimit: Int? = nil
+    ) -> [Window] {
+        guard count > 0 else { return [] }
+        let rate = Double(configuration.sampleRate)
+        let threshold = Int(configuration.oneTimeDecodeLength * rate)
+        if count <= (directLimit ?? threshold) {
+            let range = count < configuration.winLen ? 0..<0 : 0..<count
+            return [Window(source: range, padding: 0, kept: 0..<count)]
         }
 
-        // One for every bin but the lowest, down the frequency axis.
-        let bins = mask.dim(-2)
-        let open: [Float] = (0..<bins).map { $0 < closedBinsInAddedFrames ? 0 : 1 }
-        let gate = MLXArray(open).reshaped(bins, 1).asType(mask.dtype)
-
-        var parts: [MLXArray] = []
-        if leading > 0 {
-            parts.append(MLX.repeated(mask[.ellipsis, 0..<1] * gate, count: leading, axis: -1))
+        let width = Int(configuration.decodeWindow * rate)
+        let step = width * 3 / 4
+        let margin = (width - step) / 2
+        // Upstream pads by a full window plus the remainder for nonzero
+        // remainders. Materialize only windows that reach the output.
+        // A lower direct limit may force chunking where upstream runs once.
+        let silentTail = count > threshold && configuration.tailPolicy == .upstream
+            && (count - width).isMultiple(of: step)
+        let limit = silentTail ? count - margin : count
+        var result: [Window] = []
+        var written = 0
+        var start = 0
+        while written < limit {
+            let end = min(start + width, count)
+            let next = min(start + width - margin, limit)
+            result.append(Window(source: start..<end, padding: start + width - end,
+                                 kept: (written - start)..<(next - start)))
+            written = next
+            start += step
         }
-        parts.append(mask)
-        if trailing > 0 {
-            parts.append(
-                MLX.repeated(mask[.ellipsis, (predicted - 1)...] * gate, count: trailing, axis: -1))
+        if silentTail {
+            result.append(Window(source: count..<count, padding: 0, kept: 0..<margin))
         }
-        let extended = MLX.concatenated(parts, axis: -1)
-        return extended.dim(-1) > frames ? extended[.ellipsis, 0..<frames] : extended
+        return result
     }
 
-    /// Process short audio (< 20 seconds) in one pass
-    internal func processShortAudio(
-        model: TestNet,
-        audio: MLXArray,
-        args: PipelineConfiguration.Args
-    ) throws -> MLXArray {
-        let scaledAudio = audio * Self.MAX_WAV_VALUE
-        let banks = Fbank.computeFbank(scaledAudio.reshaped([1, -1]), args: args.fbankArgs)
-        let features = try Self.features(from: banks)
-        let mask = model(features).last!
-        return reconstruct(scaledAudio: scaledAudio, mask: mask, args: args)
+    /// Share segmentation, inference and cropping with buffered and streaming
+    /// providers. Only the current input window needs to be on the GPU.
+    package func decodeWindows(
+        count: Int, directLimit: Int? = nil, gamma: Float? = nil,
+        read: (Range<Int>) -> MLXArray, emit: (MLXArray, MLXArray?) throws -> Void
+    ) throws {
+        let plan = Self.windows(count: count, configuration: configuration, directLimit: directLimit)
+        for (index, window) in plan.enumerated() {
+            try Task.checkCancellation()
+            if window.source.isEmpty {
+                let silence = MLXArray.zeros([window.kept.count])
+                try emit(silence, gamma == nil ? nil : silence)
+                continue
+            }
+            var audio = read(window.source).asType(.float32)
+            if window.padding > 0 {
+                audio = MLX.concatenated([audio, MLXArray.zeros([window.padding])], axis: 0)
+            }
+            let scaled = audio * Self.MAX_WAV_VALUE
+            let args = configuration.args
+            let banks: MLXArray
+            if let ditherSource {
+                let frames = 1 + (audio.size - args.winLen) / args.winInc
+                banks = try Fbank.computeFbank(scaled, args: args.fbankArgs,
+                                               ditherSamples: ditherSource(frames, index))
+            } else {
+                banks = Fbank.computeFbank(scaled, args: args.fbankArgs)
+            }
+            let mask = model(try Self.features(from: banks)).last!
+            let result = synthesize(scaledAudio: scaled, mask: mask, args: args, gamma: gamma)
+            let enhanced = result.enhanced[window.kept]
+            let background = result.background.map { $0[window.kept] }
+            eval(enhanced)
+            if let background { eval(background) }
+            try emit(enhanced, background)
+        }
+    }
+
+    func decode(_ input: MLXArray, gamma: Float? = nil) throws -> (enhanced: MLXArray, background: MLXArray?) {
+        let audio = input.ndim == 2 ? input[0] : input
+        var enhanced: [MLXArray] = []
+        var background: [MLXArray] = []
+        try decodeWindows(count: audio.size, gamma: gamma, read: { audio[$0] }) { speech, residual in
+            enhanced.append(speech)
+            if let residual { background.append(residual) }
+        }
+        func joined(_ pieces: [MLXArray]) -> MLXArray {
+            guard let first = pieces.first else { return MLXArray.zeros([0]) }
+            return pieces.count == 1 ? first : MLX.concatenated(pieces, axis: 0)
+        }
+        return (joined(enhanced), gamma == nil ? nil : joined(background))
     }
 
     /// Stack the Kaldi banks, first differences and second differences in training order.
@@ -377,84 +322,26 @@ public class MossFormer2Pipeline {
         ], axis: 1).expandedDimensions(axis: 0)
     }
 
-    /// Apply one predicted mask to the scaled input and return samples at the original level.
-    func reconstruct(scaledAudio: MLXArray, mask: MLXArray, args: PipelineConfiguration.Args) -> MLXArray {
+    /// Only complete, non-centred frames. ISTFT zero-fills any uncovered
+    /// fraction of a hop when asked for the original length.
+    func synthesize(
+        scaledAudio: MLXArray, mask: MLXArray, args: PipelineConfiguration.Args, gamma: Float? = nil
+    ) -> (enhanced: MLXArray, background: MLXArray?) {
         let window = createWindow(type: args.winType, length: args.winLen)
-        // Not centred, as in the reference, and extended so that the overlap is
-        // complete at both ends: see `overlapExtension`.
-        let (extendedAudio, lead) = Self.extendedForCompleteOverlap(scaledAudio, args: args)
-        let spectrum = stft(extendedAudio,
-                           nFFT: args.fftLen, 
-                           hopLength: args.winInc, 
-                           winLength: args.winLen, 
-                           window: window,
-                           center: false)
-        
-        // spectrum is a tuple (real, imag) from STFT
-        var (realPart, imagPart) = spectrum
-        
-        // Remove batch dimension if present to match Python
-        if realPart.ndim == 3 && realPart.shape[0] == 1 {
-            realPart = realPart[0]
-            imagPart = imagPart[0]
+        let (real, imag) = stft(scaledAudio, nFFT: args.fftLen, hopLength: args.winInc,
+                                winLength: args.winLen, window: window, center: false)
+        func reconstruct(_ weights: MLXArray) -> MLXArray {
+            AudioUtils.istft(real: real * weights, imag: imag * weights,
+                             nFFT: args.fftLen, hopLength: args.winInc, winLength: args.winLen,
+                             window: window, center: false, length: scaledAudio.size)[0] / Self.MAX_WAV_VALUE
         }
-        
-        let predMask = Self.extended(
-            mask[0].transposed(1, 0), leading: lead / args.winInc, toFrames: realPart.dim(-1))
-        let maskedReal = realPart * predMask
-        let maskedImag = imagPart * predMask
-        let outputs = Self.inverseSTFT(
-            real: maskedReal.expandedDimensions(axis: 0), imag: maskedImag.expandedDimensions(axis: 0),
-            window: window, hop: args.winInc
-        ).squeezed(axis: 0)
-
-        // Scale back down, and back to the input: what lies between the zeros
-        return outputs[lead..<(lead + scaledAudio.shape[0])] / Self.MAX_WAV_VALUE
-    }
-    
-    /// Process long audio (> 20 seconds) in segments
-    internal func processLongAudio(
-        model: TestNet,
-        audio: MLXArray,
-        args: PipelineConfiguration.Args
-    ) throws -> MLXArray {
-        let window = Int(Double(args.samplingRate) * args.decodeWindow)
-        return try Self.processWindows(audio, window: window) { segment in
-            try processShortAudio(model: model, audio: segment, args: args)
+        let weights = mask.transposed(0, 2, 1)
+        let background = gamma.map { exponent in
+            reconstruct(MLX.pow(1 - MLX.clip(weights, min: 0, max: 1), MLXArray(exponent)))
         }
+        return (reconstruct(weights), background)
     }
 
-    /// Keep the middle 3 s of each 4 s window and both recording edges.
-    /// Anchor the final pass to the last real sample so processShortAudio's
-    /// overlap extension handles the edge. Padding inside the model input
-    /// would expose a sudden drop to silence to the predicted masks.
-    internal static func processWindows(
-        _ audio: MLXArray, window: Int, enhance: (MLXArray) throws -> MLXArray
-    ) rethrows -> MLXArray {
-        let stride = window * 3 / 4
-        let margin = (window - stride) / 2
-        let count = audio.shape[0]
-        guard count > 0 else { return audio }
-        var pieces: [MLXArray] = []
-        var windowEnd = min(window, count)
-        var covered = 0
-        while covered < count {
-            let start = max(0, windowEnd - window)
-            let output = try enhance(audio[start..<windowEnd])
-            // The final overlap may be wider. Keep the previous join in
-            // place and take everything still missing from this pass.
-            let end = windowEnd == count ? count : windowEnd - margin
-            let piece = output[(covered - start)..<(end - start)]
-            // Finish each pass before constructing the next model graph.
-            eval(piece)
-            pieces.append(piece)
-            covered = end
-            windowEnd = min(windowEnd + stride, count)
-        }
-        return MLX.concatenated(pieces, axis: 0)
-    }
-
-    /// Create window function with caching
     internal func createWindow(type: String, length: Int) -> MLXArray {
         let cacheKey = "\(type.lowercased())_\(length)"
         
@@ -490,88 +377,11 @@ public class MossFormer2Pipeline {
         public let background: MLXArray
     }
     
-    /// Process short audio with background extraction
-    /// - Returns: (enhanced, background) MLXArrays
-    internal func processShortAudioWithBackground(
-        model: TestNet,
-        audio: MLXArray,
-        args: PipelineConfiguration.Args,
-        gamma: Float = 1.10
+    /// Apply an inverse mask to the same spectrum and windows as the speech output.
+    public func enhanceAudioWithBackground(
+        _ audioArray: MLXArray, gamma: Float = 1.10
     ) throws -> BackgroundExtractionResult {
-        let scaledAudio = audio * Self.MAX_WAV_VALUE
-        let scaledAudioBatch = scaledAudio.reshaped([1, -1])
-        
-        var fbanks = Fbank.computeFbank(scaledAudioBatch, args: args.fbankArgs)
-        let fbankTr = fbanks.transposed(1, 0)
-        let fbankDelta = try Fbank.computeDeltas(fbankTr)
-        let fbankDeltaDelta = try Fbank.computeDeltas(fbankDelta)
-        fbanks = MLX.concatenated([
-            fbanks,
-            fbankDelta.transposed(1, 0),
-            fbankDeltaDelta.transposed(1, 0)
-        ], axis: 1).expandedDimensions(axis: 0)
-        
-        let outList = model(fbanks)
-        var predMask = outList.last![0].transposed(1, 0)
-        if predMask.ndim == 3 && predMask.shape[2] == 1 {
-            predMask = predMask.squeezed(axis: 2)
-        }
-        
-        let window = createWindow(type: args.winType, length: args.winLen)
-        // Extended so that the overlap is complete at both ends, as in
-        // `processShortAudio`.
-        let (extendedAudio, lead) = Self.extendedForCompleteOverlap(scaledAudio, args: args)
-        let kept = lead..<(lead + audio.shape[0])
-        let (realPart, imagPart) = stft(extendedAudio,
-                                         nFFT: args.fftLen,
-                                         hopLength: args.winInc,
-                                         winLength: args.winLen,
-                                         window: window,
-                                         center: false)
-        
-        var real = realPart, imag = imagPart
-        if real.ndim == 3 && real.shape[0] == 1 {
-            real = real[0]
-            imag = imag[0]
-        }
-        predMask = Self.extended(predMask, leading: lead / args.winInc, toFrames: real.dim(-1))
-        
-        // Enhanced = clipped mask * spectrum
-        let clippedMask = MLX.clip(predMask, min: 0.0, max: 1.0)
-        let maskedReal = real * clippedMask
-        let maskedImag = imag * clippedMask
-        
-        // Background = pow(1 - mask, gamma) * spectrum
-        let backgroundMask = MLX.pow(1.0 - clippedMask, MLXArray(gamma))
-        let bgReal = real * backgroundMask
-        let bgImag = imag * backgroundMask
-        
-        func reconstruct(_ real: MLXArray, _ imag: MLXArray) -> MLXArray {
-            Self.inverseSTFT(
-                real: real.expandedDimensions(axis: 0), imag: imag.expandedDimensions(axis: 0),
-                window: window, hop: args.winInc
-            ).squeezed(axis: 0)[kept] / Self.MAX_WAV_VALUE
-        }
-        let enhanced = reconstruct(maskedReal, maskedImag)
-        let background = reconstruct(bgReal, bgImag)
-
-        return BackgroundExtractionResult(enhanced: enhanced, background: background)
-    }
-    
-    /// Enhance audio array with background extraction
-    /// - Parameters:
-    ///   - audioArray: Input audio as MLXArray
-    ///   - gamma: Power exponent for background mask (default 1.10)
-    ///            1.10 = Closest to GAN backgrounds
-    ///            1.20 = Slightly more aggressive
-    ///            1.40 = More aggressive, less background bleed
-    /// - Returns: BackgroundExtractionResult with enhanced and background audio
-    public func enhanceAudioWithBackground(_ audioArray: MLXArray, gamma: Float = 1.10) throws -> BackgroundExtractionResult {
-        return try processShortAudioWithBackground(
-            model: model,
-            audio: audioArray,
-            args: configuration.args,
-            gamma: gamma
-        )
+        let result = try decode(audioArray, gamma: gamma)
+        return BackgroundExtractionResult(enhanced: result.enhanced, background: result.background!)
     }
 }

@@ -327,8 +327,8 @@ struct MossFormer2DirectDurationIntegrationTests {
 
     /// 6.75 s is 843 hops and 288 samples: the last whole frame of the model's
     /// STFT ends 288 samples before the input does, and those came back as zeros.
-    @Test("An input that ends between two frames is enhanced to its last sample", .enabledForMLX)
-    func testInputEndingBetweenFramesDoesNotEndInZeros() async throws {
+    @Test("The reference zero-fills an incomplete hop", .enabledForMLX)
+    func testInputEndingBetweenFramesMatchesUpstream() async throws {
         let provider = MLXProviders.mossformer2SE48K()
         try await provider.load()
         let input = tone(seconds: 6.75)
@@ -339,14 +339,14 @@ struct MossFormer2DirectDurationIntegrationTests {
         let enhanced = try await provider.process(input)
         let enhancedZeros = zerosAtTheEnd(enhanced)
         #expect(enhanced.frameCount == 324_000)
-        #expect(enhancedZeros < 8)
+        #expect(enhancedZeros == 288)
 
         let pair = try await provider.processWithBackground(input)
         let pairZeros = zerosAtTheEnd(pair.enhanced)
         let backgroundZeros = zerosAtTheEnd(pair.background)
         #expect(pair.background.frameCount == 324_000)
-        #expect(pairZeros < 8)
-        #expect(backgroundZeros < 8)
+        #expect(pairZeros == 288)
+        #expect(backgroundZeros == 288)
     }
 }
 

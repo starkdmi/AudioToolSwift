@@ -268,7 +268,12 @@ RUN_INTEGRATION_TESTS=1 \
 The Kokoro directory contains `kokoro-v1_0.safetensors` and
 `voices/af_heart.safetensors`. CI sets `AUDIOTOOL_DOWNLOAD_MOSSFORMER2_SE=1`
 to fetch the pinned FP32 checkpoint when no local SE path is supplied.
-See [the parity measurements](Docs/audio-parity.md) for reference settings.
+The full MossFormer2 waveform and shared-dither tests also need
+`AUDIOTOOL_MOSSFORMER2_SE_REFERENCE`, generated with
+`Scripts/mossformer2-reference.py`. Provide
+`AUDIOTOOL_MOSSFORMER2_SE_FP16_WEIGHTS` for the separate FP16 report.
+See [the parity measurements](Docs/audio-parity.md) for commands and the
+two distinct references at 22 and 25 seconds.
 
 USS model tests read that path from the environment and skip without it:
 

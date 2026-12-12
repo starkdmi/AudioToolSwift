@@ -57,6 +57,24 @@ public struct MLXProviders {
         MossFormer2SE48KProvider(weightsPath: weightsPath, maxDirectDuration: maxDirectDuration)
     }
 
+    /// Select .upstream to reproduce ClearerVoice's half-second gap on the window grid.
+    public static func mossformer2SE48K(
+        precision: ModelPrecision = .fp32,
+        maxDirectDuration: TimeInterval = MossFormer2SE48KProvider.referenceDirectDuration,
+        tailPolicy: MossFormer2SE48KProvider.TailPolicy
+    ) -> MossFormer2SE48KProvider {
+        MossFormer2SE48KProvider(precision: precision, maxDirectDuration: maxDirectDuration, tailPolicy: tailPolicy)
+    }
+
+    /// Select the windowed tail policy with a local checkpoint.
+    public static func mossformer2SE48K(
+        weightsPath: String,
+        maxDirectDuration: TimeInterval = MossFormer2SE48KProvider.referenceDirectDuration,
+        tailPolicy: MossFormer2SE48KProvider.TailPolicy
+    ) -> MossFormer2SE48KProvider {
+        MossFormer2SE48KProvider(weightsPath: weightsPath, maxDirectDuration: maxDirectDuration, tailPolicy: tailPolicy)
+    }
+
     /// Create FRCRN SE 16K enhancer
     public static func frcrnSE16K(weightsPath: String) -> FRCRNSE16KProvider {
         FRCRNSE16KProvider(weightsPath: weightsPath)

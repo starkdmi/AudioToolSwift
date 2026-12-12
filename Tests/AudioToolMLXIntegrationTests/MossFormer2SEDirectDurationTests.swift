@@ -41,6 +41,15 @@ final class MossFormer2SEDirectDurationTests: XCTestCase {
         XCTAssertEqual(factoryByPath("/nonexistent").maxDirectDuration, 20)
     }
 
+    func testCompletionIsTheDefaultAndUpstreamIsSelectable() {
+        XCTAssertEqual(MLXProviders.mossformer2SE48K().tailPolicy, .complete)
+        XCTAssertEqual(MossFormer2SE48KProvider(weightsPath: "/nonexistent").tailPolicy, .complete)
+        XCTAssertEqual(MLXProviders.mossformer2SE48K(tailPolicy: .upstream).tailPolicy, .upstream)
+        let exact = MLXProviders.mossformer2SE48K(weightsPath: "/nonexistent", tailPolicy: .upstream)
+        XCTAssertEqual(exact.tailPolicy, .upstream)
+        XCTAssertEqual(exact.maxDirectDuration, 20)
+    }
+
     func testAShorterLimitIsKept() {
         XCTAssertEqual(MossFormer2SE48KProvider(maxDirectDuration: 4).maxDirectDuration, 4)
         XCTAssertEqual(

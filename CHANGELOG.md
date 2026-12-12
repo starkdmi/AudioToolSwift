@@ -3,6 +3,25 @@
 Notable changes per release. Dates are the tag date; unreleased work sits under
 the top heading until it ships.
 
+## 0.2.2 — unreleased
+
+### Changed
+
+- MossFormer2 SE now uses ClearerVoice-Studio's non-centred STFT, predicted
+  mask and inverse transform through both edges. Version 0.2.1 added frames
+  and suppressed low frequencies there. Its matched-edge measurements used
+  a modified reconstruction and overstated agreement with upstream.
+- File, batch, provider, background and streaming paths share the 20 s
+  threshold and the original 4 s windows on a 3 s grid. Each recording in
+  a batch gets its own features and mask before output padding.
+- At 22, 25, 28 s and subsequent 3 s intervals, the default decodes the
+  missing half-second as if one zero sample were appended. Select
+  `tailPolicy: .upstream` for the original silence. Both policies retain
+  upstream's zero-fill of incomplete hops in one-pass audio.
+- ScaleNorm's default epsilon now matches upstream at `1e-5`.
+  [Waveform tests](Docs/audio-parity.md) compare every sample using the
+  same Kaldi dither draws as PyTorch.
+
 ## 0.2.1 — 2026-12-12
 
 ### Tests

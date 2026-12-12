@@ -6,7 +6,7 @@
 //
 
 import XCTest
-@testable import AudioUtils
+@preconcurrency import AudioUtils
 @preconcurrency import MLX
 @testable import Mossformer2MLXSwift
 
@@ -31,7 +31,7 @@ extension MossFormer2LongAudioModelTests {
         XCTAssertEqual(mask.shape, [1, 121, 961])
         checkSNR(mask, against: Self.referenceMask, minimum: 80, stage: "mask")
 
-        let wave = pipeline.reconstruct(scaledAudio: scaled, mask: mask, args: args)
+        let wave = pipeline.synthesize(scaledAudio: scaled, mask: mask, args: args).enhanced
         XCTAssertEqual(wave.shape, [samples.count])
         checkSNR(wave, against: Self.referenceWave, minimum: 80, stage: "waveform")
     }
@@ -55,8 +55,7 @@ extension MossFormer2LongAudioModelTests {
 
     // ClearerVoice-Studio 6b3774d, torch and torchaudio 2.6.0, CPU. Every array
     // samples 64 positions evenly across the flattened tensor, including both ends.
-    // The waveform uses PyTorch's STFT and ISTFT with the Swift overlap policy.
-    // See Docs/audio-parity.md for the distinction from upstream decoding.
+    // This diagnostic disables dither. The full waveform test uses upstream defaults.
     private static let referenceFeatures: [Double] = [
         13.7910013, 0.0456581116, 0.0111949537, -0.0273205582, -0.000801734976,
         0.0367065445, 0.152917102, -0.145036697, -0.226880074, 23.7846909,
@@ -88,7 +87,7 @@ extension MossFormer2LongAudioModelTests {
         0.416693211, 0.350126922, 0.287869751, 0.154819131
     ]
     private static let referenceWave: [Double] = [
-        -0.00956005231, 0.00107406441, -0.00845129415, -0.00104586128, -0.00575976446,
+        0.0492805354, 0.000571888289, -0.00841622986, -0.00104586128, -0.00575976446,
         0.0099170357, 0.00577424141, -0.000357128272, -0.010336346, 0.00615542708,
         -0.00323300972, -0.00367416069, -0.0159633644, 0.0170126371, -0.00660699885,
         0.00961827673, -0.00674755219, 0.00854921807, -0.00576553261, 0.00936496258,
@@ -100,6 +99,6 @@ extension MossFormer2LongAudioModelTests {
         0.0154408729, -0.00264372677, 0.0140753593, 0.00121586269, -0.00140658428,
         -0.0123465694, -0.00393065717, 0.00127060362, -0.00388247287, -0.00855195895,
         -0.00637758709, -0.000366600667, 0.000353066367, 0.00124038849, 0.00738568651,
-        -0.0144040175, 0.00913679227, -0.00639851624, -0.00470243022
+        -0.0144040175, 0.00914952345, -0.00545229809, -0.0425472148
     ]
 }

@@ -2,6 +2,14 @@ import Foundation
 import MLX
 import AudioUtils
 
+/// Last half-second at exact grid lengths (22, 25, 28 seconds and so on).
+public enum MossFormer2TailPolicy: Sendable {
+    /// Reproduce ClearerVoice-Studio's zero-initialized output in this range.
+    case upstream
+    /// Decode the missing range as if one zero sample had been appended.
+    case complete
+}
+
 /// Configuration for the MossFormer2 SE 48K pipeline
 public struct PipelineConfiguration {
     // Audio parameters matching Python args
@@ -37,6 +45,7 @@ public struct PipelineConfiguration {
         case fast
     }
     
+    public let tailPolicy: MossFormer2TailPolicy
     public let normalizationMode: NormalizationMode
     public let resamplingQuality: ResamplingQuality
     
@@ -46,8 +55,10 @@ public struct PipelineConfiguration {
         enableVerboseLogging: Bool = false,
         enableProfiling: Bool = false,
         normalizationMode: NormalizationMode = .automatic,
-        resamplingQuality: ResamplingQuality = .balanced
+        resamplingQuality: ResamplingQuality = .balanced,
+        tailPolicy: MossFormer2TailPolicy = .complete
     ) {
+        self.tailPolicy = tailPolicy
         self.enableFloat16 = enableFloat16
         self.enableFastLayerNorm = enableFastLayerNorm
         self.enableVerboseLogging = enableVerboseLogging

@@ -1,47 +1,94 @@
-# Audio model parity in 0.2.1
-
-The [local test instructions](../AGENTS.md#running-models-from-local-weights)
-list the weights and environment variables. The tests store small samples of
-reference tensors. The measurements below used the complete tensors.
+# Audio model parity
 
 ## MossFormer2 SE 48K
 
-Eight four-second clips at 48 kHz covered clean speech, a television soundtrack
-and six overlapping windows of speech mixed with the soundtrack at 0 dB.
-The reference was ClearerVoice-Studio `6b3774d` on CPU with torch and
-torchaudio 2.6.0 and the original FP32 weights. Both sides used the same
-samples, disabled normalization and set Kaldi dither to zero. The Swift FP16
-column uses the published FP16 checkpoint against that same FP32 reference.
+**Correction for 0.2.1.** Its 109.4–116.1 dB figure described a waveform
+with the edges excluded or the Swift edge treatment copied into PyTorch.
+Against unmodified upstream, whole-clip SNR on the same eight four-second
+clips was **7.5–38.5 dB** with dither off. The distinction matters even
+when the model's mask agrees. The old reconstruction added frames at both
+ends and suppressed two frequency bins in those frames.
 
-| SNR against PyTorch, dB | Swift FP32 | Swift FP16 |
+### Candidate behavior
+
+The candidate uses ClearerVoice-Studio's non-centred STFT and inverse
+transform with the original mask and no extra frames. Up to and including
+960,000 samples (20 s), it takes one pass. A final incomplete hop is
+zero-filled, including the last 192 samples at 9.9 s. Longer recordings use
+4 s windows starting every 3 s. At 21.75 s the final kept quarter-second
+comes from the padded window starting at 21 s.
+
+At exactly 22, 25, 28 s and every 3 s thereafter, upstream leaves 24,000
+samples silent. There are two distinct comparisons for these lengths.
+
+- `.upstream` reproduces the silence. The reference receives the original
+  input. Use `MossFormer2SE48KProvider(tailPolicy: .upstream)` or
+  `PipelineConfiguration(tailPolicy: .upstream)`.
+- `.complete` (default) decodes the missing half-second. The comparison
+  runs the same unmodified PyTorch decoder on a **different input**, the
+  recording plus one zero sample, and keeps the original sample count.
+  This result differs from upstream on the original input.
+
+For other lengths the two policies coincide. For lower peak memory on iOS,
+`maxDirectDuration: 4` forces earlier chunking. That changes model context
+for recordings between 4 and 20 s and falls outside the parity comparison.
+
+### Local measurements
+
+The reference was ClearerVoice-Studio `6b3774dc79c46ae8bed2a4fa5f706f0ac8c75c61`,
+torch and torchaudio 2.6.0 on CPU, with the original FP32 checkpoint.
+Both sides used identical 48 kHz mono float samples without normalization
+and identical per-frame Kaldi dither (unit scale). Normal inference draws
+fresh noise. The test uses a 30 s television recording repeated to 120 s
+and takes prefixes, so these cases test length boundaries on one recording.
+
+The table reports the **largest absolute sample error** over each group.
+The pipeline, mixed-length array batch, provider and concatenated
+`processStream` output were each compared in full, including both edges.
+The FP16 column uses the FP16 checkpoint with FP32 inputs and reference.
+
+| Comparison | FP32 | FP16 weights |
 |---|---:|---:|
-| Filterbanks with deltas | 129.8–140.4 | 129.8–140.4 |
-| Predicted mask from each implementation's own features | 101.1–114.9 | 48.0–58.7 |
-| Complete waveform with upstream's original edge handling on the reference side | 7.5–38.5 | 7.5–38.5 |
-| Waveform excluding the first and last 1,920 samples | 109.4–116.1 | 53.7–71.6 |
-| Complete waveform with the same overlap on both sides | 109.4–116.1 | 53.7–71.6 |
+| Same input, 14 lengths, including original silence at 22 and 25 s | 1.871e-6 | 9.397e-4 |
+| Completed 22 and 25 s vs the one-sample-longer reference, cropped | 1.871e-6 | 7.348e-4 |
+| Stream vs buffered provider across both groups | 1.193e-7 | 8.941e-8 |
 
-Each range gives the lowest and highest per-clip ratio of reference energy to
-squared error, in dB. A different overlap changes the first and last samples
-enough to dominate a whole-clip comparison. The resampler comparisons in the
-changelog use different inputs and allow random dither, so their SNR answers a different question.
+Values are rounded up. The FP32 waveform limit is `1e-5`. The intermediate
+tensors have separate scales. On the first 4 s, the complete filterbank and
+delta tensor measured 129.53 dB SNR with maximum error `1.755e-4`. The
+predicted mask measured 104.61 dB with maximum error `1.586e-5`. Neither
+intermediate met a `1e-5` maximum absolute error limit. The smaller
+[CI diagnostic](../Tests/AudioToolMLXIntegrationTests/MossFormer2ParityTests.swift)
+checks 64 positions per stage with dither off and upstream reconstruction.
 
-To isolate reconstruction, first invert the reference mask and spectrum with
-`torch.istft`. That reproduced upstream samples exactly on all eight clips.
-For the matched comparison, keep that same PyTorch mask. Pad the input on
-each side with 1,536 zeros, extend the mask by copying four frames at each
-end, and close bins 0 and 1 only in the added frames. Use a symmetric Hamming
-window of 1,920 samples, hop 384 and `center=False` for both transforms.
-Crop the padding after inversion. These lengths apply to the hop-aligned
-fixtures here.
+### Reproduce the waveform check
 
-[MossFormer2ParityTests](../Tests/AudioToolMLXIntegrationTests/MossFormer2ParityTests.swift)
-uses a one-second synthetic input so no recording needs to ship with the
-test. Its full-tensor FP32 scores were 135.3 dB for features, 98.8 dB for
-the mask and 98.1 dB for the waveform with matching overlap. The test checks
-64 positions per stage, including the endpoints. Separate tests check the
-long recording joins, sample counts, final signal and hum rejection. The
-final window ends at the last real sample even when upstream leaves silence.
+Use the upstream checkout above with its model dependencies, including
+`torchinfo`, and a raw little-endian FP32 mono recording at 48 kHz.
+The [generator](../Scripts/mossformer2-reference.py) repeats short recordings,
+runs the stock decoder with seed 1 for each input, and independently replays
+the same draws using a CPU generator. The model hook only records features
+and masks. Generate files outside the repository.
+
+```bash
+python3 Scripts/mossformer2-reference.py \
+  "$CLEARERVOICE_STUDIO" "$CHECKPOINT/last_best_checkpoint.pt" \
+  "$INPUT_F32" "$REFERENCE_DIR"
+
+swift build --build-tests
+./Scripts/build_mlx_metallib.sh debug
+RUN_INTEGRATION_TESTS=1 \
+  AUDIOTOOL_MOSSFORMER2_SE_REFERENCE="$REFERENCE_DIR" \
+  AUDIOTOOL_MOSSFORMER2_SE_WEIGHTS="$WEIGHTS/model_fp32.safetensors" \
+  AUDIOTOOL_MOSSFORMER2_SE_FP16_WEIGHTS="$WEIGHTS/model_fp16.safetensors" \
+  swift test --filter MossFormer2LongAudioModelTests
+```
+
+The [full tests](../Tests/AudioToolMLXIntegrationTests/MossFormer2WaveformTests.swift)
+cover 4 s, 4 s plus 1, 192 or 383 samples, 9.9, 10, 20, 20 plus one sample,
+20.5, 21.75, 22, 25, 30 and 120 s. Check that `testSharedDitherStages` and
+`testWholeWaveformFP32` actually ran. They skip without the reference
+directory. The FP16 report also needs the second weights path.
 
 ## Kokoro and Misaki
 

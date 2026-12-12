@@ -33,7 +33,15 @@ MossFormer2 SE takes an input in one pass up to 20 s, as its reference does, and
 in 4 s chunks past that. One pass is about twice as fast and its memory grows
 with the input, to 2.5 GiB at 20 s against 0.75 GiB in chunks.
 `MossFormer2SE48KProvider(maxDirectDuration: 4)` chunks from 4 s and keeps the
-memory of one chunk at every length.
+memory of one chunk at every length. On memory-constrained iOS devices,
+consider that limit. It changes the model's attention context for inputs
+between 4 and 20 s.
+
+The default tail policy, `.complete`, decodes the half-second left silent
+by ClearerVoice-Studio at 22, 25, 28 s and subsequent 3 s intervals.
+Use `MLXProviders.mossformer2SE48K(tailPolicy: .upstream)` to reproduce
+that silence. Both modes zero-fill the incomplete hop at the end of a
+one-pass input, just like the reference. See [audio parity](audio-parity.md).
 
 **Voice Isolator** is the [Inworld](https://huggingface.co/inworld/voice-isolator)
 model, ported in [VoiceIsolatorMLX](https://github.com/starkdmi/VoiceIsolatorMLX)

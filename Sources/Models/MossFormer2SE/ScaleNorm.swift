@@ -17,8 +17,8 @@ public class ScaleNorm: Module, UnaryLayer {
     /// Initialize ScaleNorm
     /// - Parameters:
     ///   - dim: Dimension of the input features (used to calculate scale factor)
-    ///   - eps: Small value to prevent division by zero (default: 1e-8)
-    public init(dim: Int, eps: Float = 1e-8) {
+    ///   - eps: Small value to prevent division by zero (default: 1e-5)
+    public init(dim: Int, eps: Float = 1e-5) {
         self.dim = dim
         self.scale = pow(Float(dim), -0.5)  // Calculate scale factor: 1/sqrt(dim)
         self.eps = eps
