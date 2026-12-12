@@ -149,8 +149,9 @@ struct MossFormer2ChunkingIntegrationTests {
         
         print("\n=== MossFormer2 SE 48K with Chunking ===")
         
-        // Create provider (downloads from HuggingFace)
-        let provider = MLXProviders.mossformer2SE48K()
+        // Create provider (downloads from HuggingFace). Chunks from 4 s, where the
+        // default takes up to 20 s in one pass.
+        let provider = MLXProviders.mossformer2SE48K(maxDirectDuration: 4)
         
         // Load model (downloads if needed)
         print("Loading model (may download from HuggingFace)...")
@@ -246,9 +247,10 @@ struct EnhancerTailIntegrationTests {
         #expect(try await streamed(provider.processStream(short)).count == 8_000)
     }
 
-    @Test("MossFormer2 SE 48K: 6.75 s ends in audio", .enabledForMLX)
+    @Test("MossFormer2 SE 48K: 6.75 s in chunks ends in audio", .enabledForMLX)
     func testMossFormer2SETail() async throws {
-        let provider = MLXProviders.mossformer2SE48K()
+        // Chunked from 4 s. The default would take this input in one pass.
+        let provider = MLXProviders.mossformer2SE48K(maxDirectDuration: 4)
         try await provider.load()
 
         // Two 3 s strides and 0.75 s: the second chunk's kept range ends at 6.5 s.
@@ -261,6 +263,66 @@ struct EnhancerTailIntegrationTests {
         let withBackground = try await provider.processWithBackground(input)
         #expect(withBackground.enhanced.samples[312_000...].contains { $0 != 0 })
         #expect(withBackground.background.samples[312_000...].contains { $0 != 0 })
+    }
+}
+
+// MARK: - One pass up to the reference's 20 s
+
+/// MossFormer2 SE takes an input in one pass up to
+/// ``MossFormer2SE48KProvider/maxDirectDuration``, and in 4 s chunks past it.
+///
+/// The model's dither is drawn anew on every call, so two calls do not return the
+/// same samples and the two ways cannot be told apart by comparing audio. The
+/// streamed output shows it: one pass is one buffer, and chunks arrive one by one.
+@Suite("MossFormer2 SE 48K one-pass length", .tags(.integration))
+struct MossFormer2DirectDurationIntegrationTests {
+
+    private func tone(seconds: Double) -> AudioBuffer {
+        let count = Int(seconds * 48000)
+        let samples = (0..<count).map { index in
+            Float(0.25 * sin(2 * Double.pi * 220 * Double(index) / 48000))
+        }
+        return AudioBuffer(samples: samples, sampleRate: 48000, channels: 1)
+    }
+
+    private func streamedLengths(
+        _ stream: AsyncThrowingStream<AudioBuffer, Error>
+    ) async throws -> [Int] {
+        var lengths: [Int] = []
+        for try await chunk in stream { lengths.append(chunk.frameCount) }
+        return lengths
+    }
+
+    @Test("10 s is one pass by default and four chunks with a 4 s limit", .enabledForMLX)
+    func testDefaultTakesTenSecondsInOnePass() async throws {
+        let input = tone(seconds: 10)
+
+        let reference = MLXProviders.mossformer2SE48K()
+        try await reference.load()
+        #expect(try await streamedLengths(reference.processStream(input)) == [480_000])
+        #expect(try await reference.process(input).frameCount == 480_000)
+
+        // Chunks start every 3 s and keep their middle: 3.5 s, 3 s, 3 s and the
+        // half second that is left.
+        let chunked = MLXProviders.mossformer2SE48K(maxDirectDuration: 4)
+        try await chunked.load()
+        let expected = [168_000, 144_000, 144_000, 24_000]
+        #expect(try await streamedLengths(chunked.processStream(input)) == expected)
+        #expect(try await chunked.process(input).frameCount == 480_000)
+    }
+
+    @Test("20 s is one pass and one frame more is chunked", .enabledForMLX)
+    func testTwentySecondsIsTheLastOnePassLength() async throws {
+        let provider = MLXProviders.mossformer2SE48K()
+        try await provider.load()
+
+        #expect(try await streamedLengths(provider.processStream(tone(seconds: 20))) == [960_000])
+
+        let longer = tone(seconds: 20.0 + 1.0 / 48000)
+        let lengths = try await streamedLengths(provider.processStream(longer))
+        #expect(lengths.count > 1)
+        let total = lengths.reduce(0, +)
+        #expect(total == 960_001)
     }
 }
 
