@@ -14,7 +14,7 @@ class AlbertIntermediate: Module {
 
   func callAsFunction(_ hiddenStates: MLXArray) -> MLXArray {
     var output = dense(hiddenStates)
-    output = MLXNN.gelu(output)
+    output = albertActivation(output)
     return output
   }
 }
