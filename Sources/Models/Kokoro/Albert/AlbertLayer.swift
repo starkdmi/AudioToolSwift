@@ -5,6 +5,17 @@ import Foundation
 import MLX
 import MLXNN
 
+/// The activation of ALBERT's feed-forward layers.
+///
+/// Kokoro builds its text encoder from `transformers.AlbertConfig` without naming an
+/// activation, and that configuration's default is `gelu_new`: GELU by its tanh
+/// approximation, `0.5 * x * (1 + tanh(sqrt(2 / pi) * (x + 0.044715 * x^3)))`. The
+/// exact GELU is up to 4.7e-4 away from it, at -2.7, and the weights were trained
+/// with the approximation.
+func albertActivation(_ x: MLXArray) -> MLXArray {
+  MLXNN.geluApproximate(x)
+}
+
 class AlbertLayer: Module {
   @ModuleInfo var attention: AlbertSelfAttention
   @ModuleInfo var fullLayerLayerNorm: LayerNormInference
@@ -31,7 +42,7 @@ class AlbertLayer: Module {
 
   func ffChunk(_ attentionOutput: MLXArray) -> MLXArray {
     var ffnOutputArray = ffn(attentionOutput)
-    ffnOutputArray = MLXNN.gelu(ffnOutputArray)
+    ffnOutputArray = albertActivation(ffnOutputArray)
     ffnOutputArray = ffnOutput(ffnOutputArray)
     return ffnOutputArray
   }

@@ -312,6 +312,28 @@ the top heading until it ships.
   begins at -12.1 dB where the input begins at -12.2 dB. Measured without
   dither.
 
+- **Kokoro's text encoder applied the exact GELU.** The encoder is an ALBERT
+  that the reference builds from `transformers.AlbertConfig` without naming an
+  activation, and that configuration's default is `gelu_new`: GELU by its tanh
+  approximation. The port applied the exact function, which is up to 4.7e-4
+  away from it. Twelve layers on, the encoder's output was off by up to 8.4e-3,
+  and the durations, the pitch and the energy predicted from it were off with
+  it. The port now applies the approximation.
+
+  Against PyTorch (`kokoro` 0.9.4) on ten sentences with the same phonemes and
+  voice, the encoder's output is within 2.0e-5 where it was 8.4e-3 away, and
+  the duration encoder's within 5.5e-5 where it was 2.1e-2. A token's duration
+  before rounding is within 4.4e-5 frames where it was up to 0.011 off, which
+  is what now and then rounded to another frame count; on these ten sentences
+  every duration was already equal. The predicted F0 is within 0.002 Hz where
+  it was up to 1.0 Hz off. The log-mel distance of the audio falls from 0.68 dB
+  to 0.61 dB, where two PyTorch runs with different noise are 0.41 dB apart.
+
+  The LSTM's Metal kernel was measured on the way, since the difference first
+  showed after it: with the kernel and with plain operations every stage is the
+  same distance from PyTorch. Checkpoints and API are unchanged; synthesized
+  audio changes slightly.
+
 ### Changed
 
 - **MossFormer2 SE 48K enhances up to 20 s in one pass.** ClearerVoice-Studio
