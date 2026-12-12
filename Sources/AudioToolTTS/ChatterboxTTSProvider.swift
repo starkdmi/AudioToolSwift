@@ -538,6 +538,7 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
     
     /// Set reference audio for voice cloning from URL
     /// - Parameter url: Path to reference audio file (WAV recommended)
+    /// - Throws: `AudioToolError.invalidAudioFormat` for a nonempty clip shorter than 45 ms.
     public func setReferenceAudio(from url: URL) async throws {
         guard voiceEncoder != nil, s3Gen != nil, s3Tokenizer != nil else {
             throw AudioToolError.modelNotLoaded("ChatterBox")
@@ -562,6 +563,7 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
     
     /// Set reference audio from an AudioBuffer
     /// - Parameter audio: Audio buffer with reference speech
+    /// - Throws: `AudioToolError.invalidAudioFormat` for a nonempty clip shorter than 45 ms.
     public func setReferenceAudio(_ audio: AudioToolCore.AudioBuffer) async throws {
         guard voiceEncoder != nil, s3Gen != nil, s3Tokenizer != nil else {
             throw AudioToolError.modelNotLoaded("ChatterBox")
@@ -575,6 +577,15 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
     ) throws {
         let mono = try audio.converted(toChannels: 1)
         guard !mono.isEmpty else { throw AudioToolError.emptyAudioBuffer }
+        // CAMPPlus needs three Kaldi frames (25 ms + two 10 ms hops) so
+        // its stride-two layer leaves two values for the sample deviation.
+        // Check before resampling can round a short clip up to the boundary.
+        guard mono.duration >= 0.045 else {
+            throw AudioToolError.invalidAudioFormat(
+                expected: "at least 45 ms of reference audio",
+                found: "\(mono.frameCount) frames at \(mono.sampleRate) Hz"
+            )
+        }
         guard !mono.samples.contains(where: { !$0.isFinite }) else {
             throw AudioToolError.invalidAudioFormat(
                 expected: "finite reference samples",

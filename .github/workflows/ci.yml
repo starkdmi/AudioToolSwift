@@ -387,7 +387,8 @@ jobs:
           log="$RUNNER_TEMP/chatterbox-tests.log"
           swift test --filter 'Chatterbox(Conditioning|Vocoder|Alignment)ParityTests' 2>&1 | tee "$log"
           for test in testAThreeSecondClipAtS3GensRate testASixteenKilohertzClipLongerThanBothWindows \
-              testPromptTokensFollowTheInstalledReference testWaveformIsPyTorchsToWithinRounding \
+              testPromptTokensFollowTheInstalledReference testShortReferencesAreRejectedBeforeConditioning \
+              testWaveformIsPyTorchsToWithinRounding \
               testFollowsPyTorchsTokensToTheSamePlaceInTheText; do
             if ! grep -Eq "Test Case .*Chatterbox.*ParityTests[ ./]${test}[^[:alnum:]_].* passed" "$log"; then
               echo "::error::$test did not run to completion"
