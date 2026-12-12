@@ -254,7 +254,7 @@ verified from the corresponding resolved checkout:
 | `swift-transformers` | 1.1.9 | Apache-2.0 |
 | `SwiftAudio` | 1.6.1 | Apache-2.0 |
 | `VoiceIsolatorMLX` | 0.1.0 | Apache-2.0 |
-| `MisakiSwift` fork | 1.0.5-static.1 (`1ecaf9a6057ed8bdd69e5a37cdcc0b5cb30eb901`) | Apache-2.0 |
+| `MisakiSwift` fork | 1.0.5-static.2 (`c7a6bb14fa046376435f8a9f058aa07145eb70d7`) | Apache-2.0 |
 | `MLXUtilsLibrary` | 0.0.6 | Apache-2.0 |
 | `FluidAudio` | 0.15.5 | Apache-2.0 |
 | Apple `swift-asn1`, `swift-collections`, `swift-crypto`, `swift-numerics` | see `Package.resolved` | Apache-2.0 |
