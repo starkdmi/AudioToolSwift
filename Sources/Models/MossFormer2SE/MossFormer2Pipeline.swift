@@ -225,7 +225,6 @@ public class MossFormer2Pipeline {
         }
         
         let inputLen = inputArray.shape[0]
-        let originalLen = inputLen  // Store original length for trimming output
         
         // Clean any potential NaN values
         inputArray = MLX.where(MLX.isNaN(inputArray), MLXArray(0.0), inputArray)
@@ -239,7 +238,6 @@ public class MossFormer2Pipeline {
             return try processLongAudio(
                 model: model,
                 audio: inputArray,
-                originalLen: originalLen,
                 args: args
             )
         } else {
@@ -451,74 +449,44 @@ public class MossFormer2Pipeline {
     internal func processLongAudio(
         model: TestNet,
         audio: MLXArray,
-        originalLen: Int,
         args: PipelineConfiguration.Args
     ) throws -> MLXArray {
-        let window = Int(Double(args.samplingRate) * args.decodeWindow)  // 4s window
-        let stride = Int(Double(window) * 0.75)  // 3s stride (75% overlap)
-        
-        // Pad input if necessary
-        var paddedAudio = audio
-        let audioLen = audio.shape[0]
-        
-        if audioLen < window {
-            let padding = window - audioLen
-            paddedAudio = MLX.concatenated([audio, MLXArray.zeros([padding])], axis: 0)
-        } else if audioLen < window + stride {
-            let padding = window + stride - audioLen
-            paddedAudio = MLX.concatenated([audio, MLXArray.zeros([padding])], axis: 0)
-        } else {
-            let remainder = (audioLen - window) % stride
-            if remainder != 0 {
-                let padding = stride - remainder
-                paddedAudio = MLX.concatenated([audio, MLXArray.zeros([padding])], axis: 0)
-            }
+        let window = Int(Double(args.samplingRate) * args.decodeWindow)
+        return try Self.processWindows(audio, window: window) { segment in
+            try processShortAudio(model: model, audio: segment, args: args)
         }
-        
-        let t = paddedAudio.shape[0]
-        var outputSegments: [MLXArray] = []
-        var outputRanges: [(Int, Int)] = []
-        let giveUpLength = (window - stride) / 2
-        
-        // Process audio in sliding window segments
-        var idx = 0
-        while idx + window <= t {
-            // Select segment
-            let audioSegment = paddedAudio[idx..<(idx + window)]
-            
-            // Process segment (similar to processShortAudio)
-            let segmentOutput = try processShortAudio(
-                model: model,
-                audio: audioSegment,
-                args: args
-            )
-            
-            // Store the output segment and range to use
-            if idx == 0 {
-                outputSegments.append(segmentOutput[0..<(segmentOutput.shape[0] - giveUpLength)])
-                outputRanges.append((idx, idx + window - giveUpLength))
-            } else {
-                let lastWindow = segmentOutput[(segmentOutput.shape[0] - window)...]
-                outputSegments.append(lastWindow[giveUpLength..<(lastWindow.shape[0] - giveUpLength)])
-                outputRanges.append((idx + giveUpLength, idx + window - giveUpLength))
-            }
-            
-            idx += stride
-        }
-        
-        // Reconstruct the full output from segments more efficiently
-        // Pre-allocate the output array
-        let outputsArray = MLXArray.zeros([t])
-        
-        // Use a single update operation if possible
-        for (segment, (start, end)) in zip(outputSegments, outputRanges) {
-            outputsArray[start..<end] = segment
-        }
-        
-        // Trim output to original length
-        return outputsArray[0..<originalLen]
     }
-    
+
+    /// Keep the middle 3 s of each 4 s window and both recording edges.
+    /// Anchor the final pass to the last real sample so processShortAudio's
+    /// overlap extension handles the edge. Padding inside the model input
+    /// would expose a sudden drop to silence to the predicted masks.
+    internal static func processWindows(
+        _ audio: MLXArray, window: Int, enhance: (MLXArray) throws -> MLXArray
+    ) rethrows -> MLXArray {
+        let stride = window * 3 / 4
+        let margin = (window - stride) / 2
+        let count = audio.shape[0]
+        guard count > 0 else { return audio }
+        var pieces: [MLXArray] = []
+        var windowEnd = min(window, count)
+        var covered = 0
+        while covered < count {
+            let start = max(0, windowEnd - window)
+            let output = try enhance(audio[start..<windowEnd])
+            // The final overlap may be wider. Keep the previous join in
+            // place and take everything still missing from this pass.
+            let end = windowEnd == count ? count : windowEnd - margin
+            let piece = output[(covered - start)..<(end - start)]
+            // Finish each pass before constructing the next model graph.
+            eval(piece)
+            pieces.append(piece)
+            covered = end
+            windowEnd = min(windowEnd + stride, count)
+        }
+        return MLX.concatenated(pieces, axis: 0)
+    }
+
     /// Create window function with caching
     internal func createWindow(type: String, length: Int) -> MLXArray {
         let cacheKey = "\(type.lowercased())_\(length)"

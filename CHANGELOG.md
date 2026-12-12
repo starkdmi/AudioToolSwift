@@ -7,6 +7,12 @@ the top heading until it ships.
 
 ### Fixed
 
+- **MossFormer2 SE 48K** now keeps the end of long recordings in the standalone
+  and batch pipelines. A 22 s input used to end in 24,000 zeros. The last
+  4 s window now ends at the last input sample and keeps its right edge.
+  This avoids a step to silence inside the window and a separate pass for
+  the last half second.
+
 - **MossFormer2 SE 48K and MossFormer2 SS** rotated the wrong feature pairs in
   their rotary position embedding. The PyTorch originals use
   `rotary_embedding_torch`, which rotates adjacent pairs `(x0, x1), (x2, x3), …`;
@@ -273,9 +279,10 @@ the top heading until it ships.
   input as before. Every length ends in audio, and the samples before the
   added frames are the ones there were, to 2.4e-7.
   ClearerVoice-Studio ends a pass the way the port did, so the last 32 to
-  40 ms are where the two now differ. Chunks are as they were, with a 4 s
-  limit and past 20 s: they give up their edges, and the last one ends in
-  padding. The levels were measured without dither.
+  40 ms are where the two now differ. The provider's chunked path still
+  discards the edges of its windows. The standalone and batch SE pipelines
+  now retain the final edge as described above. The levels were measured
+  without dither.
 
 - **MossFormer2 SE 48K began its output too loud.** The first hop of an input
   lies under a single frame as the last one did, and is divided by the same

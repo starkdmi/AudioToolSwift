@@ -132,7 +132,6 @@ extension MossFormer2Pipeline {
                     let result = try processLongAudio(
                         model: model,
                         audio: audio,
-                        originalLen: originalLengths[i],
                         args: args
                     )
                     results.append(result)
