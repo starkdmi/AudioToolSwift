@@ -226,10 +226,10 @@ public final class KokoroTTS {
   /// 4. Generates audio waveform
   ///
   /// The model reads at most 510 phonemes in one pass. A text is spoken line by
-  /// line, and a line with more phonemes than that in pieces, cut where the
-  /// reference pipeline cuts it: see `PhonemeChunker`. The pieces come back as one
-  /// stretch of audio, in order and with nothing put between them. The timestamps
-  /// of the tokens count from its start, and their ranges are ranges of `text`.
+  /// line, and a line with more phonemes than that in pieces, using the
+  /// reference punctuation rules within that limit. The pieces come back as
+  /// one stretch of audio, in order and with nothing put between them. The
+  /// timestamps count from its start, and token ranges are ranges of `text`.
   ///
   /// - Parameters:
   ///   - voice: Voice embedding array (contains speaker characteristics)
@@ -343,7 +343,7 @@ public final class KokoroTTS {
     
     // Try to predict timestamp of each token if G2P processor returns tokens
     if let tokenArray {
-      TimestampPredictor.preditTimestamps(tokens: tokenArray, predictionDuration: predictedDurations)
+      TimestampPredictor.predictTimestamps(tokens: tokenArray, durations: predictedDurations)
     }
 
     // Extract result before clearing cache
@@ -470,7 +470,7 @@ public final class KokoroTTS {
   ///   - batchSize: Size of the input batch
   ///   - speed: Speech speed multiplier
   /// - Returns: Predicted durations and alignment target matrix for duration expansion
-  private func predictDurations(features: MLXArray, batchSize: Int, speed: Float) -> (MLXArray, MLXArray) {
+  private func predictDurations(features: MLXArray, batchSize: Int, speed: Float) -> ([Int32], MLXArray) {
     // Pass through LSTM
     let (lstmOutput, _) = predictorLSTM(features)
     
@@ -481,8 +481,10 @@ public final class KokoroTTS {
     let durationSigmoid = MLX.sigmoid(durationLogits).sum(axis: -1) / speed
     let predictedDurations = MLX.clip(durationSigmoid.round(), min: 1).asType(.int32)[0]
     
-    // Create alignment matrix
-    return (predictedDurations, createAlignmentTarget(durations: predictedDurations, batchSize: batchSize))
+    // Share a single GPU readback between the alignment and token timestamps.
+    predictedDurations.eval()
+    let durations = predictedDurations.asArray(Int32.self)
+    return (durations, createAlignmentTarget(durations: durations, batchSize: batchSize))
   }
   
   /// Creates an alignment target matrix from predicted durations.
@@ -491,17 +493,14 @@ public final class KokoroTTS {
   ///   - durations: Predicted duration for each phoneme [numPhonemes]
   ///   - batchSize: Size of the input batch (number of phonemes)
   /// - Returns: Alignment matrix [1 × batchSize × totalFrames]
-  private func createAlignmentTarget(durations: MLXArray, batchSize: Int) -> MLXArray {
-    // Get all durations in a single batch transfer (1 GPU sync instead of N)
-    durations.eval()
-    let durationArray: [Int32] = durations.asArray(Int32.self)
-    let totalFrames = durationArray.reduce(0) { $0 + Int($1) }
+  private func createAlignmentTarget(durations: [Int32], batchSize: Int) -> MLXArray {
+    let totalFrames = durations.reduce(0) { $0 + Int($1) }
     
     // Build indices array - each phoneme index repeated by its duration
     // This happens on CPU but uses batch-transferred data (no GPU sync per phoneme)
     var indices: [Int32] = []
     indices.reserveCapacity(totalFrames)
-    for (phonemeIdx, duration) in durationArray.enumerated() {
+    for (phonemeIdx, duration) in durations.enumerated() {
       for _ in 0 ..< Int(duration) {
         indices.append(Int32(phonemeIdx))
       }

@@ -9,7 +9,7 @@ import XCTest
 import MLXUtilsLibrary
 @testable import KokoroSwift
 
-/// Pins `PhonemeChunker` to `KPipeline.en_tokenize` of `kokoro` 0.9.4.
+/// Compares `PhonemeChunker` to `KPipeline.en_tokenize` of `kokoro` 0.9.4.
 ///
 /// The token streams come from a linear congruential generator, so both sides have
 /// the same tokens without a file: words of one to nine phonemes, the punctuation a
@@ -40,7 +40,7 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
         let shares: [Int]
         let longest: Int
         var giantAt: Int?
-        /// Tokens and phonemes of each chunk the reference makes.
+        /// Expected tokens and phonemes per chunk.
         let expected: [(tokens: Int, phonemes: Int)]
     }
 
@@ -124,7 +124,9 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
                 expected: [(73, 446), (17, 116), (1, 646), (79, 439), (30, 149)]),
             "dense punctuation": Stream(
                 seed: 16, count: 900, shares: [20, 10, 20, 12, 5, 3], longest: 4,
-                expected: [(219, 505), (229, 511), (216, 503), (212, 500), (24, 62)]),
+                // The reference puts 229 tokens (511 phonemes) in the second chunk,
+                // then truncates it. Move its last token into the third chunk intact.
+                expected: [(219, 505), (228, 509), (217, 505), (212, 500), (24, 62)]),
         ]
     }
 
@@ -146,7 +148,7 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
         }
     }
 
-    func testChunksAreTheReferences() {
+    func testReferenceBreaksWithinThePhonemeLimit() {
         for (name, stream) in streams {
             let all = tokens(stream)
             let chunks = PhonemeChunker.chunks(of: all)
@@ -156,6 +158,9 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
             let expectedLengths: [Int] = stream.expected.map { $0.phonemes }
             XCTAssertEqual(sizes, expectedSizes, name)
             XCTAssertEqual(lengths, expectedLengths, name)
+            for chunk in chunks where chunk.tokens.count > 1 {
+                XCTAssertLessThanOrEqual(PhonemeChunker.length(chunk.phonemes), PhonemeChunker.phonemeLimit, name)
+            }
 
             // Every token is in one chunk, in its place.
             let texts: [String] = chunks.flatMap { chunk in chunk.tokens.map { $0.text } }
@@ -164,8 +169,7 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
         }
     }
 
-    /// The reference lets a chunk reach 511 phonemes, and a word longer than the
-    /// limit is a chunk of its own. It reads the first 510 of either.
+    /// Only a single oversized word needs truncation.
     func testChunkOverTheLimitIsCutToIt() {
         let giant = PhonemeChunker.chunks(of: tokens(streams["one giant word"]!))[2].phonemes
         XCTAssertEqual(PhonemeChunker.length(giant), 646)
@@ -210,6 +214,54 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
 
     private func words(_ count: Int, from index: Int = 0) -> [MToken] {
         (0..<count).map { token(index + $0, phonemes: "abcd", spaced: true) }
+    }
+
+    func testCarriedWordsKeepTheirSeparatorAndFinalPhoneme() {
+        var line = [token(0, phonemes: "abcd", spaced: false), token(1, phonemes: ".", spaced: true)]
+        line += words(100, from: 2)
+        line.append(token(102, phonemes: "abcdef", spaced: true))
+        line.append(token(103, phonemes: "abcd", spaced: false))
+
+        let chunks = PhonemeChunker.chunks(of: line)
+        XCTAssertEqual(chunks.map { PhonemeChunker.length($0.phonemes) }, [5, 506, 4])
+        let spoken = chunks.map { PhonemeChunker.truncated($0.phonemes) }
+        XCTAssertEqual(spoken.joined(separator: " "), PhonemeChunker.phonemes(of: line))
+        for (chunk, text) in zip(chunks, spoken) {
+            let durations = [Int32](repeating: 1, count: text.count + 2)
+            TimestampPredictor.predictTimestamps(tokens: chunk.tokens, durations: durations)
+        }
+        XCTAssertTrue(line.allSatisfy { $0.end_ts != nil })
+    }
+
+    func testTimestampsSplitInternalSpaceAndIgnoreEOSAfterPunctuation() {
+        let line = [
+            token(0, phonemes: "a", spaced: true),
+            token(1, phonemes: "b", spaced: false),
+            token(2, phonemes: ".", spaced: true),
+        ]
+        // BOS, a, space, b, full stop, EOS. No space follows the full stop in the audio.
+        TimestampPredictor.predictTimestamps(tokens: line, durations: [3, 2, 4, 3, 1, 40])
+        XCTAssertEqual(line[0].end_ts, 0.1)
+        XCTAssertEqual(line[1].start_ts, 0.1)
+        XCTAssertEqual(line[2].start_ts, 0.225)
+        XCTAssertEqual(line[2].end_ts, 0.25)
+        XCTAssertEqual(line[2].whitespace, " ")
+    }
+
+    func testUnspokenTokensConsumeOnlyInteriorSpaces() {
+        let line = [
+            token(0, phonemes: nil, spaced: true),
+            token(1, phonemes: "a", spaced: false),
+            token(2, phonemes: nil, spaced: true),
+            token(3, phonemes: "b", spaced: true),
+        ]
+        XCTAssertEqual(PhonemeChunker.phonemes(of: line), "a b")
+        TimestampPredictor.predictTimestamps(tokens: line, durations: [3, 2, 4, 3, 40])
+        XCTAssertNil(line[0].end_ts)
+        XCTAssertEqual(line[1].end_ts, 0.05)
+        XCTAssertNil(line[2].end_ts)
+        XCTAssertEqual(line[3].start_ts, 0.1)
+        XCTAssertEqual(line[3].end_ts, 0.225)
     }
 
     /// The last sentence end is preferred to a comma after it, and a closing mark
