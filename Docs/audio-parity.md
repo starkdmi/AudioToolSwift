@@ -135,6 +135,34 @@ Check that `testSharedDitherStages` and
 `testWholeWaveformFP32` actually ran. Locally they skip without the
 reference directory. The optional FP16 report needs the second weights path.
 
+## Chatterbox
+
+Chatterbox 0.1.7 pools each CAMPPlus channel over time with the sample
+standard deviation. The Swift port used population variance and added
+`1e-5` before taking the square root. The constant-channel test in
+[ChatterboxSegmentPoolingTests](../Tests/AudioToolMLXIntegrationTests/ChatterboxSegmentPoolingTests.swift)
+checks that zero variance produces zero deviation.
+
+For the FP32 check, I used the original `speaker_encoder.*` weights from
+`ResembleAI/chatterbox`'s `s3gen.safetensors`. Both encoders received
+identical 16 kHz samples from torchaudio 2.6.0 resampling prefixes of
+`speech_24k.wav`. The reference was the unmodified CPU implementation of
+`CAMPPlus.inference` in Chatterbox 0.1.7. These are SNRs over all 192
+speaker embedding values.
+
+| Clip length | Previous pooling | Sample deviation | Peak absolute error after fix |
+|---:|---:|---:|---:|
+| 0.5 s | 35.24 dB | 104.42 dB | 1.756e-5 |
+| 1 s | 41.21 dB | 108.86 dB | 9.537e-6 |
+| 2 s | 47.31 dB | 103.83 dB | 1.669e-5 |
+| 3 s | 51.31 dB | 108.30 dB | 1.334e-5 |
+
+The [conditioning suite](../Tests/AudioToolMLXIntegrationTests/ChatterboxConditioningParityTests.swift)
+uses the provider's file path and the pinned FP16 checkpoint in CI. Against
+stored PyTorch values, local SNR was 49.18 dB on `speech_24k.wav` and
+45.83 dB on `speech_dialogue.wav`. These checks cover conditioning only.
+Separate tests check the vocoder waveform and T3 alignment.
+
 ## Kokoro and Misaki
 
 ### Decoder phase

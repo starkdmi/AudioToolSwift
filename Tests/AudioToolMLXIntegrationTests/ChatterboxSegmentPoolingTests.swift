@@ -7,7 +7,7 @@
 
 import XCTest
 import AudioToolTestSupport
-import MLX
+@preconcurrency import MLX
 @testable import ChatterboxMLXSwift
 
 /// Hermetic: generated input, no weights.
@@ -18,6 +18,19 @@ import MLX
 /// what torch 2.6.0 returns for the same samples, which come from a linear
 /// congruential generator so that neither side needs a file.
 final class ChatterboxSegmentPoolingTests: MLXTestCase {
+    func testStatisticsPoolUsesSampleDeviationWithoutAnEpsilon() {
+        // Chatterbox 0.1.7 xvector.py concatenates mean and torch.std over time.
+        let frames = MLXArray([Float(1), 2, 3, 4, 4, 4], [1, 2, 3])
+        let pooled = StatsPool()(frames)
+        XCTAssertEqual(pooled.shape, [1, 4])
+        let values = pooled.asArray(Float.self)
+        guard values.count == 4 else { return XCTFail("Expected two means and two deviations") }
+        XCTAssertEqual(values[0], 2)
+        XCTAssertEqual(values[1], 4)
+        XCTAssertEqual(values[2], 1, accuracy: 1e-6)
+        XCTAssertEqual(values[3], 0)
+    }
+
 
     /// 24-bit integers from a linear congruential generator, scaled to [-1, 1). Every
     /// value is exact in `Float`.

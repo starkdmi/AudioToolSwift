@@ -184,9 +184,13 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
     private nonisolated let useRuAccent: Bool
     private nonisolated let convertToStressMarks: Bool
     
-    /// Reference audio for voice cloning (optional - uses default voice if not set)
-    private var referenceWav: MLXArray?
-    private var referenceSampleRate: Int?
+    /// Keep the voice encoder's 16 kHz signal until the first T3 request.
+    /// After that, retain only the tokens for this reference.
+    private enum T3Prompt {
+        case samples(MLXArray)
+        case tokens(MLXArray)
+    }
+    private var t3Prompt: T3Prompt?
     private var speakerEmbedding: MLXArray?
     private var refDict: [String: MLXArray]?
 
@@ -386,8 +390,7 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
 
             // Never carry conditioning tensors from an older model instance into a
             // reload. The CPU configuration below remains available for rebuilding.
-            referenceWav = nil
-            referenceSampleRate = nil
+            t3Prompt = nil
             speakerEmbedding = nil
             refDict = nil
             defaultT3Cond = nil
@@ -522,8 +525,7 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
         s3Tokenizer = nil
         s3Gen = nil
         textTokenizer = nil
-        referenceWav = nil
-        referenceSampleRate = nil
+        t3Prompt = nil
         speakerEmbedding = nil
         refDict = nil
         defaultT3Cond = nil
@@ -629,40 +631,26 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
         )
 
         eval([newSpeakerEmbedding] + Array(newRefDict.values))
-        referenceWav = wav
-        referenceSampleRate = sourceSampleRate
+        // T3 conditions on the first six seconds. S3Gen uses a different
+        // 16 kHz resampler and a ten-second window, so its tokens cannot be reused.
+        t3Prompt = .samples(wav16k[0..<min(6 * S3_SR, wav16k.shape[0])])
         speakerEmbedding = newSpeakerEmbedding
         refDict = newRefDict
     }
 
-    /// T3's encoder-conditioning speech tokens, from the reference audio.
-    ///
-    /// Its own method because it has two callers with nothing else in common:
-    /// `generate` needs it to build `T3Cond`; conversion validation also reads it
-    /// without generating, since everything past this point samples. It is not
-    /// folded into `rebuildReferenceConditioning` because it does not have to be -
-    /// it depends on nothing that `setReferenceAudio` computes, only on the stored
-    /// reference audio, and computing it eagerly would charge every caller for a
-    /// tokenizer pass they may never use.
-    ///
-    /// The 6 s window is T3's encoder-conditioning length, separate from the 10 s
-    /// decoder window `rebuildReferenceConditioning` applies; a reference shorter
-    /// than 6 s is cut by neither. The two token sets are still not the same
-    /// tokens: the reference brings the clip to 16 kHz one way for T3 and another
-    /// for S3Gen, and so does this.
+    /// Tokenize on first use, once per successfully installed reference.
     private func t3PromptSpeechTokens() throws -> MLXArray {
         guard let t3, let s3Tokenizer else {
             throw AudioToolError.modelNotLoaded("ChatterBox")
         }
-        guard let refWav = referenceWav, let refSr = referenceSampleRate else {
+        guard let prompt = t3Prompt else {
             throw AudioToolError.resourceUnavailable("Reference audio not set")
         }
-
-        let encCondLen = 6 * S3_SR
-        // The 16 kHz signal the voice encoder gets in `rebuildReferenceConditioning`:
-        // the reference tokenizes the first six seconds of that same signal.
-        let refWav16kFull = conditioningSignals(refWav, sampleRate: refSr).wav16
-        let refWav16k = refWav16kFull[0..<min(encCondLen, refWav16kFull.shape[0])]
+        let refWav16k: MLXArray
+        switch prompt {
+        case .tokens(let tokens): return tokens
+        case .samples(let samples): refWav16k = samples
+        }
 
         var t3Mel = logMelSpectrogramCompat(refWav16k, nMels: 128)
         // Trim the mel before tokenizing, not the tokens after: 4 mel frames per
@@ -676,7 +664,10 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
         let t3MelLen = MLXArray([Int32(t3MelBatch.shape[2])])
         let (t3Tokens, _) = s3Tokenizer(t3MelBatch, t3MelLen)
         let plen = t3.hp.speech_cond_prompt_len
-        return t3Tokens[0..., 0..<min(plen, t3Tokens.shape[1])]
+        let tokens = t3Tokens[0..., 0..<min(plen, t3Tokens.shape[1])]
+        eval(tokens)
+        t3Prompt = .tokens(tokens)
+        return tokens
     }
 
     /// A materialized conditioning tensor. `MLXArray` is not `Sendable`, so the
@@ -698,9 +689,7 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
         if let speakerEmbedding {
             arrays["t3.speaker_emb"] = speakerEmbedding
         }
-        // Derived on demand rather than stored: `generate` computes it the same way
-        // from the same input, so this is the shipped path and not a parallel one.
-        if referenceWav != nil, let tokens = try? t3PromptSpeechTokens() {
+        if t3Prompt != nil, let tokens = try? t3PromptSpeechTokens() {
             arrays["t3.cond_prompt_speech_tokens"] = tokens
         }
         for (key, value) in refDict ?? [:] {

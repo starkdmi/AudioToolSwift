@@ -331,6 +331,11 @@ samples for a mel and an excitation that the test generates.
 sampled for one utterance through T3 and holds where the port is in the text,
 step by step, to where PyTorch's own check was.
 
+CI sets `AUDIOTOOL_DOWNLOAD_CHATTERBOX=1` to use the pinned FP16 and
+S3TokenizerV2 checkpoints. A local `AUDIOTOOL_CHATTERBOX_WEIGHTS` takes
+precedence. Run all three with `RUN_INTEGRATION_TESTS=1` and
+`swift test --filter 'Chatterbox(Conditioning|Vocoder|Alignment)ParityTests'`.
+
 ### Test Suites
 
 | Suite | Target | Description |

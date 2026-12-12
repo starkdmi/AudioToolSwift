@@ -48,18 +48,9 @@ final class ChatterboxVocoderParityTests: IntegrationTestCase {
         -0.0231130272, -0.0422183685, 0.00352145243, -0.0194179118, 0.0114475749, 0.000744339079,
     ]
 
-    private func modelDirectory() throws -> URL {
-        let variable = "AUDIOTOOL_CHATTERBOX_WEIGHTS"
-        guard let path = ProcessInfo.processInfo.environment[variable],
-              FileManager.default.fileExists(atPath: path) else {
-            throw XCTSkip("set \(variable) to a Chatterbox model directory to run this suite")
-        }
-        return URL(fileURLWithPath: path, isDirectory: true)
-    }
-
     /// The vocoder as the provider builds it, with the checkpoint's weights for it.
-    private func loadVocoder() throws -> HiFTGenerator {
-        let checkpoint = try modelDirectory().appendingPathComponent("model.safetensors")
+    private func loadVocoder(from directory: URL) throws -> HiFTGenerator {
+        let checkpoint = directory.appendingPathComponent("model.safetensors")
         let prefix = "s3gen.mel2wav."
         let vocoder = HiFTGenerator()
         let own = Set(vocoder.parameters().flattened().map { $0.0 })
@@ -102,8 +93,9 @@ final class ChatterboxVocoderParityTests: IntegrationTestCase {
         return MLXArray(values, [1, 1, count])
     }
 
-    func testWaveformIsPyTorchsToWithinRounding() throws {
-        let vocoder = try loadVocoder()
+    func testWaveformIsPyTorchsToWithinRounding() async throws {
+        let directory = try await chatterboxDirectory()
+        let vocoder = try loadVocoder(from: directory)
         let wav = vocoder.decode(x: mel(), s: excitation()).asType(.float32)
         let samples = wav.asArray(Float.self)
         XCTAssertEqual(samples.count, Self.frames * Self.samplesPerFrame)

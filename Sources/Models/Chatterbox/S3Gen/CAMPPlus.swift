@@ -584,16 +584,6 @@ private func makeNonlinear(_ config: String, channels: Int) -> [Module] {
     return layers
 }
 
-private func statisticsPooling(_ x: MLXArray, axis: Int = -1, keepDim: Bool = false) -> MLXArray {
-    let mean = MLX.mean(x, axis: axis, keepDims: keepDim)
-    let variance = MLX.variance(x, axis: axis, keepDims: keepDim)
-    let std = MLX.sqrt(variance + 1e-5)
-    if keepDim {
-        return MLX.concatenated([mean, std], axis: axis)
-    }
-    return MLX.concatenated([mean, std], axis: -1)
-}
-
 private func conv1dPytorchFormat(_ x: MLXArray, _ conv: Conv1d) -> MLXArray {
     var out = x.swappedAxes(1, 2)
     out = conv(out)
@@ -602,7 +592,10 @@ private func conv1dPytorchFormat(_ x: MLXArray, _ conv: Conv1d) -> MLXArray {
 
 public class StatsPool: Module {
     public func callAsFunction(_ x: MLXArray) -> MLXArray {
-        statisticsPooling(x)
+        // xvector.py uses torch.std(unbiased=True) over time, with no epsilon.
+        let mean = MLX.mean(x, axis: -1)
+        let std = MLX.sqrt(MLX.variance(x, axis: -1, ddof: 1))
+        return MLX.concatenated([mean, std], axis: -1)
     }
 }
 
