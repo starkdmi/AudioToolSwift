@@ -233,7 +233,7 @@ jobs:
     env:
       AUDIOTOOL_STRICT_WARNINGS: "1"
       # Bump to discard every cached model. See the cache step below.
-      MODEL_CACHE_EPOCH: "1"
+      MODEL_CACHE_EPOCH: "2"
 
     steps:
       - uses: actions/checkout@v5
@@ -259,10 +259,10 @@ jobs:
           key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
-      # ~1.25 GB cold: Parakeet, Sortformer, the diarization models FluidAudio
-      # fetches itself, Kokoro, the FP32 SE checkpoint and the FRCRN smoke test. The
-      # key changes when the pinned repositories or revisions do, which is exactly
-      # when the cache should be discarded.
+      # ~3 GB cold: Parakeet, Sortformer, the diarization models FluidAudio
+      # fetches itself, Kokoro, Chatterbox FP16 and S3TokenizerV2, the FP32 SE
+      # checkpoint and the FRCRN smoke test. Changes to the pinned repositories
+      # or revisions invalidate the cache.
       - name: Cache model weights
         uses: actions/cache@v5
         with:
@@ -373,6 +373,23 @@ jobs:
           swift test --filter KokoroDurationParityTests 2>&1 | tee "$log"
           for test in testEncoderAndRoundedDurationsAgainstPyTorch testInlineSeparatorsKeepAllSevenTimedWords; do
             if ! grep -Eq "Test Case .*KokoroDurationParityTests[ ./]${test}[^[:alnum:]_].* passed" "$log"; then
+              echo "::error::$test did not run to completion"
+              exit 1
+            fi
+          done
+
+      - name: Chatterbox conditioning, vocoder and alignment parity
+        env:
+          RUN_INTEGRATION_TESTS: "1"
+          AUDIOTOOL_DOWNLOAD_CHATTERBOX: "1"
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/chatterbox-tests.log"
+          swift test --filter 'Chatterbox(Conditioning|Vocoder|Alignment)ParityTests' 2>&1 | tee "$log"
+          for test in testAThreeSecondClipAtS3GensRate testASixteenKilohertzClipLongerThanBothWindows \
+              testPromptTokensFollowTheInstalledReference testWaveformIsPyTorchsToWithinRounding \
+              testFollowsPyTorchsTokensToTheSamePlaceInTheText; do
+            if ! grep -Eq "Test Case .*Chatterbox.*ParityTests[ ./]${test}[^[:alnum:]_].* passed" "$log"; then
               echo "::error::$test did not run to completion"
               exit 1
             fi

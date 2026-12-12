@@ -43,18 +43,9 @@ import MLXNN
 /// then be one off.
 final class ChatterboxAlignmentParityTests: IntegrationTestCase {
 
-    private func modelDirectory() throws -> URL {
-        let variable = "AUDIOTOOL_CHATTERBOX_WEIGHTS"
-        guard let path = ProcessInfo.processInfo.environment[variable],
-              FileManager.default.fileExists(atPath: path) else {
-            throw XCTSkip("set \(variable) to a Chatterbox model directory to run this suite")
-        }
-        return URL(fileURLWithPath: path, isDirectory: true)
-    }
-
     /// T3 as the provider builds it, with the checkpoint's weights for it.
-    private func loadT3() throws -> T3 {
-        let checkpoint = try modelDirectory().appendingPathComponent("model.safetensors")
+    private func loadT3(from directory: URL) throws -> T3 {
+        let checkpoint = directory.appendingPathComponent("model.safetensors")
         let prefix = "t3."
         let t3 = T3(.multilingual())
 
@@ -75,8 +66,9 @@ final class ChatterboxAlignmentParityTests: IntegrationTestCase {
         return t3
     }
 
-    func testFollowsPyTorchsTokensToTheSamePlaceInTheText() throws {
-        let t3 = try loadT3()
+    func testFollowsPyTorchsTokensToTheSamePlaceInTheText() async throws {
+        let directory = try await chatterboxDirectory()
+        let t3 = try loadT3(from: directory)
         let voice = ChatterboxConditioningParityTests.speechDialogue
         var conditioning = T3Cond(
             speaker_emb: MLXArray(voice.voiceEncoderEmbedding, [1, voice.voiceEncoderEmbedding.count]),

@@ -7,6 +7,8 @@ the top heading until it ships.
 
 ### Fixed
 
+- Chatterbox now uses the sample standard deviation in CAMPPlus speaker
+  pooling, matching PyTorch and improving speaker embeddings on short clips.
 - MossFormer2 SE computes Kaldi filterbanks on CPU. With mlx-swift 0.29.1,
   the GPU FFT could leak audio into the first padded frame even with
   dither enabled. A 30 s noisy recording exceeded the FP32 waveform
@@ -21,11 +23,15 @@ the top heading until it ships.
 
 ### Changed
 
+- Chatterbox reuses T3 prompt tokens across synthesis calls with the same
+  reference audio. Replacing the reference or unloading the model clears them.
+- MossFormer2 SE now budgets 3.55 GB for a 20 s FP32 pass after a measured
+  peak of 3.41 GB. The 4 s budget remains 1.15 GB.
 - The default MossFormer2 SE file loader preserves FP32 samples and input
   gain. Use `PipelineConfiguration(enableFloat16: true, normalizationMode: .automatic)`
   for the previous file behavior.
-- The model-backed CI job now requires the Kokoro duration parity test
-  with the pinned checkpoint and `af_heart` voice.
+- The model-backed CI job now requires Kokoro duration and word timing
+  checks plus Chatterbox conditioning, vocoder and alignment checks.
 - MossFormer2 SE now uses ClearerVoice-Studio's non-centred STFT, predicted
   mask and inverse transform through both edges. Version 0.2.1 added frames
   and suppressed low frequencies there. Its matched-edge measurements used

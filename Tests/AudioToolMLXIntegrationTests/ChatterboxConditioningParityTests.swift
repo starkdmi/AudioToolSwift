@@ -39,7 +39,10 @@ import AudioToolTestSupport
 /// anything reads it, and cut to ten seconds for S3Gen and to six for T3.
 ///
 /// A token sequence may differ from PyTorch's in one position in fifty, and an
-/// embedding must be within 0.9999 cosine of PyTorch's. With the fp16 checkpoint no
+/// embedding must be within 0.9999 cosine of PyTorch's. The speaker embedding
+/// also has SNR floors of 48 dB (short) and 44 dB (long). The short clip scored
+/// 47.54 dB with biased pooling and 49.18 dB with sample deviation.
+/// With the fp16 checkpoint no
 /// token differs and the cosines are 0.99998 or better. The tolerance is there
 /// because the resampler that stands in for librosa's is a filter to the same
 /// specification and not the same code: on other clips one or two tokens in a hundred
@@ -52,15 +55,6 @@ final class ChatterboxConditioningParityTests: IntegrationTestCase {
         let t3PromptTokens: [Int32]
         let s3genSpeakerEmbedding: [Float]
         let voiceEncoderEmbedding: [Float]
-    }
-
-    private func modelDirectory() throws -> URL {
-        let variable = "AUDIOTOOL_CHATTERBOX_WEIGHTS"
-        guard let path = ProcessInfo.processInfo.environment[variable],
-              FileManager.default.fileExists(atPath: path) else {
-            throw XCTSkip("set \(variable) to a Chatterbox model directory to run this suite")
-        }
-        return URL(fileURLWithPath: path, isDirectory: true)
     }
 
     /// Read in place from the FluidAudio suite's fixtures, where the files are
@@ -112,8 +106,9 @@ final class ChatterboxConditioningParityTests: IntegrationTestCase {
             cosine(values, expected), 0.9999, "\(name): cosine", file: file, line: line)
     }
 
-    private func check(_ reference: Reference) async throws {
-        let provider = ChatterboxTTSProvider(modelPath: try modelDirectory(), language: .english)
+    private func check(_ reference: Reference, minimumSNR: Double) async throws {
+        let directory = try await chatterboxDirectory(needsTokenizer: true)
+        let provider = ChatterboxTTSProvider(modelPath: directory, language: .english)
         // Trims synthesized audio; conditioning does not involve it, and loading it
         // would fetch a second model.
         await provider.disableVadTrimmer()
@@ -121,6 +116,18 @@ final class ChatterboxConditioningParityTests: IntegrationTestCase {
         try await provider.setReferenceAudio(from: fixture(reference.file))
 
         let conditioning = await provider.conditioningTensors()
+        let embedding = try XCTUnwrap(conditioning["gen.embedding"]?.values)
+        // Cosine alone can miss the change in scale from biased variance.
+        var power = 0.0
+        var squaredError = 0.0
+        for (value, expected) in zip(embedding, reference.s3genSpeakerEmbedding) {
+            let difference = Double(value) - Double(expected)
+            power += Double(expected) * Double(expected)
+            squaredError += difference * difference
+        }
+        let snr = 10 * log10(power / squaredError)
+        print("CAMPPlus \(reference.file) SNR=\(snr) dB")
+        XCTAssertGreaterThan(snr, minimumSNR)
         checkTokens(
             conditioning["gen.prompt_token"]?.values, against: reference.s3genPromptTokens,
             "S3Gen prompt tokens")
@@ -128,7 +135,7 @@ final class ChatterboxConditioningParityTests: IntegrationTestCase {
             conditioning["t3.cond_prompt_speech_tokens"]?.values, against: reference.t3PromptTokens,
             "T3 prompt tokens")
         checkEmbedding(
-            conditioning["gen.embedding"]?.values, against: reference.s3genSpeakerEmbedding,
+            embedding, against: reference.s3genSpeakerEmbedding,
             "S3Gen speaker embedding")
         checkEmbedding(
             conditioning["t3.speaker_emb"]?.values, against: reference.voiceEncoderEmbedding,
@@ -137,11 +144,33 @@ final class ChatterboxConditioningParityTests: IntegrationTestCase {
     }
 
     func testAThreeSecondClipAtS3GensRate() async throws {
-        try await check(speech24k)
+        try await check(speech24k, minimumSNR: 48)
     }
 
     func testASixteenKilohertzClipLongerThanBothWindows() async throws {
-        try await check(Self.speechDialogue)
+        try await check(Self.speechDialogue, minimumSNR: 44)
+    }
+
+    func testPromptTokensFollowTheInstalledReference() async throws {
+        let directory = try await chatterboxDirectory(needsTokenizer: true)
+        let provider = ChatterboxTTSProvider(modelPath: directory, language: .english)
+        await provider.disableVadTrimmer()
+        try await provider.load()
+        let key = "t3.cond_prompt_speech_tokens"
+        for reference in [speech24k, Self.speechDialogue] {
+            try await provider.setReferenceAudio(from: fixture(reference.file))
+            let first = await provider.conditioningTensors()[key]?.values
+            checkTokens(first, against: reference.t3PromptTokens, "T3 \(reference.file)")
+            let repeated = await provider.conditioningTensors()[key]?.values
+            XCTAssertEqual(first, repeated)
+        }
+        await provider.unload()
+        let cleared = await provider.conditioningTensors()
+        XCTAssertTrue(cleared.isEmpty)
+        try await provider.load()
+        let restored = await provider.conditioningTensors()[key]?.values
+        checkTokens(restored, against: Self.speechDialogue.t3PromptTokens, "T3 after reload")
+        await provider.unload()
     }
 
     // MARK: - PyTorch Chatterbox's conditioning
