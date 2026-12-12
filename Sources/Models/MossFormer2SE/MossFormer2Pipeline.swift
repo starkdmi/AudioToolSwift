@@ -271,7 +271,7 @@ public class MossFormer2Pipeline {
     /// that reaches the first sample, and with `trail` zeros behind, at every hop up
     /// to the last sample. `lead` is a whole number of hops, so the frames the model
     /// predicted a mask for stay where they were. `extended(_:leading:toFrames:)`
-    /// gives the others a mask.
+    /// gives the others a mask, and keeps the step from the zeros out of the output.
     ///
     /// An input shorter than a window has no frame, and is not extended.
     internal static func overlapExtension(
@@ -296,27 +296,55 @@ public class MossFormer2Pipeline {
         return (MLX.padded(scaledAudio, widths: widths), lead)
     }
 
-    /// `mask`, whose last axis is time, with its first frame `leading` times in front
-    /// of it and its last frame after it up to `frames` in all.
+    /// The lowest bins, in which the frames that complete the overlap pass nothing.
+    ///
+    /// Those frames hold the step from the zeros around the input to the input
+    /// itself, and a step is a constant over part of a frame. Under a Hamming window
+    /// a constant falls in bins 0 and 1.
+    internal static let closedBinsInAddedFrames = 2
+
+    /// `mask`, whose last two axes are frequency and time, with its first frame
+    /// `leading` times in front of it and its last frame after it up to `frames` in
+    /// all, and with nothing let through in the lowest bins of the frames added.
     ///
     /// The model predicts a mask for each whole frame of its input. The frames that
     /// complete the overlap reach from the zeros in front into the input's first
     /// window, and from its last window into the zeros behind. They take the mask of
-    /// the nearest frame the model saw.
+    /// the nearest frame the model saw, in every bin but the lowest.
+    ///
+    /// The lowest bins are closed because of what those frames hold that no frame
+    /// of the model's does: the input beginning and ending. An input with a low
+    /// tone in it, such as mains hum, rarely begins or ends where the tone crosses
+    /// zero, so against the zeros it begins and ends at a step. The model has no
+    /// say there: its mask is for frames in which the tone carries on. Where speech
+    /// is present it closes the lowest bins itself. Where there is none it leaves
+    /// them open, 0.92 at 0 Hz and 0.66 at 25 Hz on a soundtrack with a 50 Hz hum
+    /// that it took out at 50 and 75 Hz, and the step came through those two bins
+    /// as a thump over the first and the last 8 ms of the output.
     internal static func extended(_ mask: MLXArray, leading: Int, toFrames frames: Int) -> MLXArray {
         let predicted = mask.dim(-1)
         guard predicted > 0 else { return mask }
+        let trailing = frames - leading - predicted
+        guard leading > 0 || trailing > 0 else {
+            // Never more frames than the spectrum it is applied to.
+            return predicted > frames ? mask[.ellipsis, 0..<frames] : mask
+        }
+
+        // One for every bin but the lowest, down the frequency axis.
+        let bins = mask.dim(-2)
+        let open: [Float] = (0..<bins).map { $0 < closedBinsInAddedFrames ? 0 : 1 }
+        let gate = MLXArray(open).reshaped(bins, 1).asType(mask.dtype)
+
         var parts: [MLXArray] = []
         if leading > 0 {
-            parts.append(MLX.repeated(mask[.ellipsis, 0..<1], count: leading, axis: -1))
+            parts.append(MLX.repeated(mask[.ellipsis, 0..<1] * gate, count: leading, axis: -1))
         }
         parts.append(mask)
-        let trailing = frames - leading - predicted
         if trailing > 0 {
-            parts.append(MLX.repeated(mask[.ellipsis, (predicted - 1)...], count: trailing, axis: -1))
+            parts.append(
+                MLX.repeated(mask[.ellipsis, (predicted - 1)...] * gate, count: trailing, axis: -1))
         }
-        let extended = parts.count == 1 ? mask : MLX.concatenated(parts, axis: -1)
-        // Never more frames than the spectrum it is applied to.
+        let extended = MLX.concatenated(parts, axis: -1)
         return extended.dim(-1) > frames ? extended[.ellipsis, 0..<frames] : extended
     }
 

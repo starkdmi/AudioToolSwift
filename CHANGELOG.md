@@ -270,8 +270,8 @@ the top heading until it ships.
   The STFT is now taken of the input with zeros after it, far enough for a
   frame to start at every hop up to the last sample, and the frames the model
   has no mask for take the mask of its last frame. The model is given the same
-  input as before. Every length ends in audio, that soundtrack at -28.4 dB,
-  and the samples before the added frames are the ones there were, to 2.4e-7.
+  input as before. Every length ends in audio, and the samples before the
+  added frames are the ones there were, to 2.4e-7.
   ClearerVoice-Studio ends a pass the way the port did, so the last 32 to
   40 ms are where the two now differ. Chunks are as they were, with a 4 s
   limit and past 20 s: they give up their edges, and the last one ends in
@@ -286,11 +286,31 @@ the top heading until it ships.
 
   The STFT is now taken with zeros in front of the input as well, for four
   frames more, and those frames take the mask of the first frame the model
-  saw. The first 8 ms of that clip are at -24.7 dB and the next at -34.1 dB,
-  and its background begins at -14.2 dB. Only the first 32 ms change. This is
-  the one place where chunked output changes too, with a 4 s limit and past
-  20 s, because the first chunk keeps its start. ClearerVoice-Studio begins a
-  pass the way the port did. The levels were measured without dither.
+  saw. That took the first 8 ms of the clip to -24.7 dB; the next entry is
+  about the rest. Only the first 32 ms change. This is the one place where
+  chunked output changes too, with a 4 s limit and past 20 s, because the
+  first chunk keeps its start. ClearerVoice-Studio begins a pass the way the
+  port did. The levels were measured without dither.
+
+- **MossFormer2 SE 48K let a hum through as a thump where its output begins
+  and ends.** A recording with mains hum in it rarely begins or ends where the
+  hum crosses zero, so against the zeros that now surround the input it begins
+  and ends at a step. Where there is no speech the model leaves its two lowest
+  bins open: on a soundtrack with a 50 Hz hum its mask is 0 at 50 and 75 Hz,
+  and 0.92 and 0.66 at 0 and 25 Hz. A step is mostly in those two bins, and it
+  came through over the first and the last 8 ms. With a voice over the same
+  soundtrack the model closes those bins itself, and there is nothing to hear.
+
+  The frames added around the input now pass nothing in their two lowest bins.
+  The frames the model predicted a mask for are untouched, so the output is
+  the same from 32 ms in to the last frame the model saw. On 4 s of that
+  soundtrack the first 8 ms are at -47.7 dB and come up to the level the
+  output settles at, -35.4 dB, over 24 ms, and the last 8 ms are at -40.2 dB.
+  The peaks at the two ends fall from 0.075 and 0.055 to 0.009 and 0.021;
+  ClearerVoice-Studio's output has 0.255 and 0.426 there. The background that
+  `processWithBackground` returns keeps the step, as the input has it: it
+  begins at -12.1 dB where the input begins at -12.2 dB. Measured without
+  dither.
 
 ### Changed
 
