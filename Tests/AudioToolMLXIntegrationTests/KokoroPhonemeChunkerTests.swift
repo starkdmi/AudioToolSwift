@@ -342,6 +342,25 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
         }
     }
 
+    func testInlineSeparatorsBesidePunctuationMatchMisaki() throws {
+        let processor = try G2PFactory.createG2PProcessor(engine: .misaki)
+        try processor.setLanguage(.enUS)
+        // Kokoro 0.9.4 with misaki 0.9.4, US English and EspeakFallback.
+        let cases = [
+            ("First line.\u{2028}Second line.", "fˈɜɹst lˈIn.sˈɛkənd lˈIn."),
+            ("First line. Second line.", "fˈɜɹst lˈIn. sˈɛkənd lˈIn."),
+            ("Wait\u{2028}. Then go.", "wˈAt. ðˈɛn ɡˌO."),
+            ("One\u{2028}two three.", "wˈʌn tˈu θɹˈi."),
+        ]
+        for (text, expected) in cases {
+            let (phonemes, result) = try processor.process(input: text)
+            XCTAssertEqual(phonemes, expected)
+            let tokens = try XCTUnwrap(result)
+            XCTAssertEqual(PhonemeChunker.phonemes(of: tokens), expected)
+            XCTAssertEqual(tokens.map { String(text[$0.tokenRange]) }, tokens.map(\.text))
+        }
+    }
+
     func testOnlyLineFeedsStartAnotherPass() {
         for separator in ["\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}"] {
             let phrase = "One.\(separator)Two."

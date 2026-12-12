@@ -49,14 +49,26 @@ final class MisakiG2PProcessor : G2PProcessor {
       return misaki.phonemize(text: input)
     }
     var line = ""
+    var separators = Set<Int>()
     for scalar in input.unicodeScalars {
       if CharacterSet.newlines.contains(scalar) {
+        separators.insert(line.utf8.count)
         line += String(repeating: " ", count: scalar.utf8.count)
       } else {
         line.unicodeScalars.append(scalar)
       }
     }
-    return misaki.phonemize(text: line)
+    let (_, tokens) = misaki.phonemize(text: line)
+    // Python Misaki uses inline separators to distinguish words but adds
+    // no phoneme space against punctuation. Keep actual spaces intact.
+    for (left, right) in zip(tokens, tokens.dropFirst()) where !left.whitespace.isEmpty {
+      let offset = line.utf8.distance(from: line.startIndex, to: left.tokenRange.upperBound)
+      guard separators.contains(offset) else { continue }
+      if left.text.allSatisfy(\.isPunctuation) || right.text.allSatisfy(\.isPunctuation) {
+        left.whitespace = ""
+      }
+    }
+    return (PhonemeChunker.phonemes(of: tokens), tokens)
   }
 }
 

@@ -201,12 +201,23 @@ pitch and the random excitation generated separately in normal synthesis.
 The default line split follows Kokoro's `\n+` pattern, including the LF in
 CRLF. Within a line, Kokoro gives MisakiSwift spaces for bare CR, vertical
 tab, form feed, NEL, U+2028 and U+2029. This keeps the words on either
-side distinct without starting another synthesis pass. The replacement
-preserves UTF-8 offsets for word timestamps.
+side distinct without starting another synthesis pass. At punctuation,
+the inserted space is omitted from the phonemes, as in Python Misaki
+0.9.4 with EspeakFallback. Kokoro measures each line's offsets in native
+UTF-8 storage before mapping the word ranges back into the caller's text,
+including strings bridged from NSString by `JSONSerialization`.
 
 MisakiSwift `1.0.5-static.2` treats a single fractional digit as tenths of
 the currency unit. It reads `$1.5` as “one dollar and fifty cents”. Python
 misaki 0.9.4 reads “one dollar and five cents”. Swift preserves the amount.
+
+Inline separators inside numbers can also change the reading. With the
+separators written as Unicode escapes, `$\u202945.99` keeps dollars and
+cents in Swift, and `$45\u2028.99` keeps “dollars” before “point nine nine”.
+Python misaki 0.9.4 with EspeakFallback drops the currency unit in both
+examples. Swift reads `7\u0085.5` as “seven point five”, while Python
+produces a punctuation break between the two digits.
+
 There are also known tense differences. In the independent evaluation,
 Swift used present-tense “read” in “She opened the letter slowly and read
 it twice” and “They read the papers every Sunday.” The Python tagger

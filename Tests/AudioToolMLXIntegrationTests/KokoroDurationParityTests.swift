@@ -50,6 +50,19 @@ final class KokoroDurationParityTests: IntegrationTestCase {
         }
     }
 
+    func testWordRangesInJSONText() async throws {
+        let (model, voice) = try await modelAndVoice()
+        let data = Data(#"["First line.\u2028Second line.","Caf\u00e9.\n  First line.\u2029Second line."]"#.utf8)
+        let inputs = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String])
+        for text in inputs {
+            let (_, result) = try model.generateAudio(voice: voice, language: .enUS, text: text)
+            let tokens = try XCTUnwrap(result)
+            let second = try XCTUnwrap(tokens.first { $0.text == "Second" })
+            XCTAssertEqual(String(text[second.tokenRange]), "Second")
+            XCTAssertEqual(tokens.map { String(text[$0.tokenRange]) }, tokens.map(\.text))
+        }
+    }
+
     func testEncoderAndRoundedDurationsAgainstPyTorch() async throws {
         let (model, voice) = try await modelAndVoice()
 

@@ -254,7 +254,12 @@ public final class KokoroTTS {
 
     for line in PhonemeChunker.lines(of: text) {
       // Step 1: Convert text to phonemes
-      let lineText = String(line)
+      // Misaki's rewritten tokens carry native UTF-8 indices. A line from
+      // NSString can still have UTF-16 indices, even after String(line).
+      // Use native storage for both G2P and measuring the line offsets,
+      // then move the ranges back into the caller's original text.
+      var lineText = String(line)
+      lineText.makeContiguousUTF8()
       let (phonemizedText, lineTokens) = try phonemizeText(lineText)
 
       guard let lineTokens else {

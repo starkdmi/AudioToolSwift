@@ -371,7 +371,8 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/kokoro-tests.log"
           swift test --filter KokoroDurationParityTests 2>&1 | tee "$log"
-          for test in testEncoderAndRoundedDurationsAgainstPyTorch testInlineSeparatorsKeepAllSevenTimedWords; do
+          for test in testEncoderAndRoundedDurationsAgainstPyTorch testInlineSeparatorsKeepAllSevenTimedWords \
+              testWordRangesInJSONText; do
             if ! grep -Eq "Test Case .*KokoroDurationParityTests[ ./]${test}[^[:alnum:]_].* passed" "$log"; then
               echo "::error::$test did not run to completion"
               exit 1
