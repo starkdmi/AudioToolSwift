@@ -7,6 +7,12 @@ the top heading until it ships.
 
 ### Fixed
 
+- MossFormer2 SE computes Kaldi filterbanks on CPU. With mlx-swift 0.29.1,
+  the GPU FFT could leak audio into the first padded frame even with
+  dither enabled. A 30 s noisy recording exceeded the FP32 waveform
+  limit on the earlier candidate.
+- Inputs shorter than one 1,920-sample frame stay silent even when
+  `maxDirectDuration` forces chunking.
 - Kokoro now gives the decoder the same phase convention as PyTorch at
   DC and Nyquist. Rounding in the FFT could previously shift a phase
   feature by almost a full turn.
@@ -15,6 +21,9 @@ the top heading until it ships.
 
 ### Changed
 
+- The default MossFormer2 SE file loader preserves FP32 samples and input
+  gain. Use `PipelineConfiguration(enableFloat16: true, normalizationMode: .automatic)`
+  for the previous file behavior.
 - The model-backed CI job now requires the Kokoro duration parity test
   with the pinned checkpoint and `af_heart` voice.
 - MossFormer2 SE now uses ClearerVoice-Studio's non-centred STFT, predicted
@@ -31,7 +40,9 @@ the top heading until it ships.
 - ScaleNorm's default epsilon now matches upstream at `1e-5`.
   [Waveform tests](Docs/audio-parity.md) compare every sample using the
   same Kaldi dither draws as PyTorch through SwiftAudio 1.6.2. CI requires
-  the intermediate checks and a maximum FP32 waveform error of `1e-5`.
+  the intermediate checks and a maximum FP32 waveform error of `1e-5`
+  on its speech and loud-noise fixtures. This limit applies to the
+  tested inputs and dither draws.
 
 ## 0.2.1 — 2026-12-12
 

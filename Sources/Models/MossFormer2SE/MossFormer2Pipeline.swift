@@ -54,41 +54,12 @@ public class MossFormer2Pipeline {
         self.audioSaver = AudioSaver(config: .init(sampleRate: sampleRate))
     }
     
-    /// Initialize the pipeline with custom normalization
-    public init(disableNormalization: Bool = false) {
-        // Create config with disabled normalization to match Python behavior
-        let config = PipelineConfiguration(
-            normalizationMode: disableNormalization ? .disabled : .automatic
-        )
-        self.configuration = config
-        
-        print("Using fast LayerNorm optimization for all LayerNorm operations")
-        
-        // Initialize model
-        self.modelWrapper = MossFormer2SE48K(args: config.args)
-        self.model = modelWrapper.model
-        
-        // Initialize audio utilities
-        // Create AudioLoader configuration from pipeline configuration
-        let normMode: AudioLoader.Configuration.NormalizationMode
-        switch config.normalizationMode {
-        case .automatic:
-            normMode = .automatic
-        case .fixedScale(let scale):
-            normMode = .manual(scale: scale)
-        case .disabled:
-            normMode = .none
-        }
-        let sampleRate = Double(configuration.sampleRate)
-        let audioConfig = AudioLoader.Configuration(
-            targetSampleRate: sampleRate,
-            enableFloat16: config.enableFloat16,
-            normalizationMode: normMode
-        )
-        self.audioLoader = AudioLoader(config: audioConfig)
-        self.audioSaver = AudioSaver(config: .init(sampleRate: sampleRate))
+    /// Explicitly opt into or out of peak normalization when loading files.
+    public convenience init(disableNormalization: Bool) {
+        self.init(configuration: PipelineConfiguration(
+            normalizationMode: disableNormalization ? .disabled : .automatic))
     }
-    
+
     /// Load model weights.
     ///
     /// - Parameters:
@@ -227,11 +198,13 @@ public class MossFormer2Pipeline {
         count: Int, configuration: PipelineConfiguration, directLimit: Int? = nil
     ) -> [Window] {
         guard count > 0 else { return [] }
+        guard count >= configuration.winLen else {
+            return [Window(source: 0..<0, padding: 0, kept: 0..<count)]
+        }
         let rate = Double(configuration.sampleRate)
         let threshold = Int(configuration.oneTimeDecodeLength * rate)
         if count <= (directLimit ?? threshold) {
-            let range = count < configuration.winLen ? 0..<0 : 0..<count
-            return [Window(source: range, padding: 0, kept: 0..<count)]
+            return [Window(source: 0..<count, padding: 0, kept: 0..<count)]
         }
 
         let width = Int(configuration.decodeWindow * rate)
@@ -280,14 +253,9 @@ public class MossFormer2Pipeline {
             }
             let scaled = audio * Self.MAX_WAV_VALUE
             let args = configuration.args
-            let banks: MLXArray
-            if let ditherSource {
-                let frames = 1 + (audio.size - args.winLen) / args.winInc
-                banks = try Fbank.computeFbank(scaled, args: args.fbankArgs,
-                                               ditherSamples: ditherSource(frames, index))
-            } else {
-                banks = Fbank.computeFbank(scaled, args: args.fbankArgs)
-            }
+            let frames = 1 + (audio.size - args.winLen) / args.winInc
+            let banks = try Self.filterbanks(scaled, args: args.fbankArgs,
+                                             ditherSamples: ditherSource?(frames, index))
             let mask = model(try Self.features(from: banks)).last!
             let result = synthesize(scaledAudio: scaled, mask: mask, args: args, gamma: gamma)
             let enhanced = result.enhanced[window.kept]
@@ -311,6 +279,17 @@ public class MossFormer2Pipeline {
             return pieces.count == 1 ? first : MLX.concatenated(pieces, axis: 0)
         }
         return (joined(enhanced), gamma == nil ? nil : joined(background))
+    }
+
+    static func filterbanks(_ scaled: MLXArray, args: Fbank.Args, ditherSamples: MLXArray?) throws -> MLXArray {
+        // In mlx-swift 0.29.1 a batched GPU rfft can leak energy from the last
+        // audible frame into its dither-only neighbor. Keep just Kaldi on CPU.
+        try Device.withDefaultDevice(.cpu) {
+            if let ditherSamples {
+                return try Fbank.computeFbank(scaled, args: args, ditherSamples: ditherSamples)
+            }
+            return Fbank.computeFbank(scaled, args: args)
+        }
     }
 
     /// Stack the Kaldi banks, first differences and second differences in training order.

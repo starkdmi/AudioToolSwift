@@ -6,7 +6,6 @@
 //
 
 import XCTest
-@preconcurrency import AudioUtils
 @preconcurrency import MLX
 @testable import Mossformer2MLXSwift
 
@@ -22,7 +21,8 @@ extension MossFormer2LongAudioModelTests {
             return Float(noise + 0.2 * sin(220 * phase) + 0.08 * sin(441 * phase))
         }
         let scaled = MLXArray(samples) * MossFormer2Pipeline.MAX_WAV_VALUE
-        let banks = Fbank.computeFbank(scaled.reshaped([1, -1]), args: args.fbankArgs, dither: 0)
+        let banks = try MossFormer2Pipeline.filterbanks(
+            scaled, args: args.fbankArgs, ditherSamples: MLXArray.zeros([121, args.winLen]))
         let features = try MossFormer2Pipeline.features(from: banks)
         XCTAssertEqual(features.shape, [1, 121, 180])
         checkSNR(features, against: Self.referenceFeatures, minimum: 110, stage: "features")

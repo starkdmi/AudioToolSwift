@@ -12,6 +12,21 @@ import AudioToolMLX
 @testable import Mossformer2MLXSwift
 
 final class MossFormer2LongAudioTests: MLXTestCase {
+    func testSubframeSilencePrecedesTheChunkingLimit() throws {
+        let config = PipelineConfiguration()
+        for limit in [0, 383, 1920, 960_000] {
+            for count in [1, 383, 1919] {
+                let plan = MossFormer2Pipeline.windows(count: count, configuration: config, directLimit: limit)
+                XCTAssertEqual(plan.count, 1)
+                let window = try XCTUnwrap(plan.first)
+                XCTAssertTrue(window.source.isEmpty)
+                XCTAssertEqual(window.kept, 0..<count)
+            }
+            let plan = MossFormer2Pipeline.windows(count: 1920, configuration: config, directLimit: limit)
+            XCTAssertEqual(plan.first?.source, 0..<1920)
+        }
+    }
+
     func testKeptRangesTileTheInputExactly() {
         let cases = [
             (960_001, 7), (1_031_999, 7), (1_032_000, 7), (1_032_001, 8),
@@ -72,8 +87,7 @@ final class MossFormer2LongAudioModelTests: IntegrationTestCase {
 
     func loadPipeline() async throws -> MossFormer2Pipeline {
         let path = try await weightsPath()
-        let pipeline = MossFormer2Pipeline(configuration: PipelineConfiguration(
-            enableFloat16: false, normalizationMode: .disabled))
+        let pipeline = MossFormer2Pipeline()
         try pipeline.loadWeights(from: path)
         return pipeline
     }
@@ -120,6 +134,20 @@ final class MossFormer2LongAudioModelTests: IntegrationTestCase {
         // The uncovered 192 samples and the rectangular batch padding are silent.
         XCTAssertTrue(row.dropFirst(48_000).allSatisfy { $0 == 0 })
         XCTAssertTrue(batch[1].asArray(Float.self).allSatisfy { $0 == 0 })
+    }
+
+    func testForcedChunkingLeavesSubframeInputSilent() async throws {
+        let path = try await weightsPath()
+        let provider = MossFormer2SE48KProvider(weightsPath: path, maxDirectDuration: -1)
+        try await provider.load()
+        let input = AudioBuffer(samples: Array(repeating: 0.25, count: 383), sampleRate: 48_000, channels: 1)
+        let output = try await provider.process(input)
+        XCTAssertEqual(output.samples, [Float](repeating: 0, count: 383))
+        var streamed: [Float] = []
+        for try await chunk in provider.processStream(input) {
+            streamed.append(contentsOf: chunk.samples)
+        }
+        XCTAssertEqual(streamed, output.samples)
     }
 
     func testStreamKeepsTheLastPartialStride() async throws {

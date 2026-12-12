@@ -18,6 +18,13 @@ zero-filled, including the last 192 samples at 9.9 s. Longer recordings use
 4 s windows starting every 3 s. At 21.75 s the final kept quarter-second
 comes from the padded window starting at 21 s.
 
+The default file loader preserves gain and uses FP32 input, including for
+file batches. The previous loader normalized peaks and rounded samples to
+FP16. To request that processing explicitly, pass
+`PipelineConfiguration(enableFloat16: true, normalizationMode: .automatic)`.
+Fewer than 1,920 samples cannot fill a frame. These inputs return silence
+of the original length, even with `maxDirectDuration: 0`.
+
 At exactly 22, 25, 28 s and every 3 s thereafter, upstream leaves 24,000
 samples silent. There are two distinct comparisons for these lengths.
 
@@ -32,6 +39,27 @@ samples silent. There are two distinct comparisons for these lengths.
 For other lengths the two policies coincide. For lower peak memory on iOS,
 `maxDirectDuration: 4` forces earlier chunking. That changes model context
 for recordings between 4 and 20 s and falls outside the parity comparison.
+The FP32 provider budgets 3.31 GB at 20 s and 1.15 GB at 4 s. These are
+residency estimates. Actual usage varies by machine.
+
+### Padded frames
+
+The independent check of `a59f042` found a maximum sample error of
+`1.228e-5` on a noisy 30 s recording, above the `1e-5` limit. In the
+window starting at 27 s, the batched GPU FFT in mlx-swift 0.29.1 leaked
+energy into frame 375, the first frame containing only padding and dither.
+Unit dither did not prevent this. The candidate computes the Kaldi
+filterbanks on CPU for both fresh and replayed draws. The device override
+ends before the deltas, model and reconstruction.
+
+CI includes a separate 30 s input of deterministic loud noise. It compares
+all 60 log-mel bins at frame 375 against torchaudio with a `1e-4` absolute
+limit, as well as checking every output sample under both tail policies.
+On this input the former GPU path passed the waveform check (`6.97e-6`)
+but failed the frame check (`0.01437`). With CPU filterbanks the frame
+error fell to `7.63e-6` and the peak FP32 waveform error was `3.145e-6`.
+With FP16 weights the waveform error reached `4.469e-3`. This synthetic
+case exercises the leak independently of the recording on the other machine.
 
 ### Local measurements
 
@@ -42,29 +70,30 @@ and identical per-frame Kaldi dither (unit scale). Normal inference draws
 fresh noise. This local run used prefixes of a 30 s television recording
 repeated to 120 s, so these cases test length boundaries on one recording.
 
-The table reports the **largest absolute sample error** over each group.
+The table reports the **largest absolute sample error** on these inputs.
+It does not establish an upper bound for other recordings or dither draws.
 The pipeline, mixed-length array batch, provider and concatenated
 `processStream` output were each compared in full, including both edges.
 The FP16 column uses the FP16 checkpoint with FP32 inputs and reference.
 
 | Comparison | FP32 | FP16 weights |
 |---|---:|---:|
-| Same input, 14 lengths, including original silence at 22 and 25 s | 1.871e-6 | 9.397e-4 |
-| Completed 22 and 25 s vs the one-sample-longer reference, cropped | 1.871e-6 | 7.348e-4 |
-| Stream vs buffered provider across both groups | 1.193e-7 | 8.941e-8 |
+| Same input, 14 lengths, including original silence at 22 and 25 s | 3.286e-6 | 9.403e-4 |
+| Completed 22 and 25 s vs the one-sample-longer reference, cropped | 1.554e-6 | 7.344e-4 |
+| Stream vs buffered provider across both groups | 8.941e-8 | 8.941e-8 |
 
 Values are rounded up. The FP32 waveform limit is `1e-5`. The intermediate
 tensors have separate scales. On the first 4 s, the complete filterbank and
-delta tensor measured 129.53 dB SNR with maximum error `1.755e-4`. The
-predicted mask measured 104.61 dB with maximum error `1.586e-5`. Neither
+delta tensor measured 131.10 dB SNR with maximum error `1.231e-4`. The
+predicted mask measured 107.17 dB with maximum error `1.383e-5`. Neither
 intermediate met a `1e-5` maximum absolute error limit. The smaller
 [CI diagnostic](../Tests/AudioToolMLXIntegrationTests/MossFormer2ParityTests.swift)
 checks 64 positions per stage with dither off and upstream reconstruction.
 
 On the separate speech fixture used in CI, a local run with SwiftAudio
-1.6.2 measured a peak FP32 waveform error of `1.617e-6` over all 64
+1.6.2 measured a peak FP32 waveform error of `1.468e-6` over all 64
 comparisons and a peak streaming versus buffered difference of `1.193e-7`.
-The first 4 s measured 139.40 dB for features and 115.80 dB for the mask.
+The first 4 s measured 140.84 dB for features and 115.87 dB for the mask.
 
 ### Reproduce the waveform check
 
@@ -77,6 +106,7 @@ stages and the whole FP32 waveform. Skipping either fails that job.
 
 Use the upstream checkout above and Python 3.11. For other inputs, supply
 48 kHz mono PCM16 WAV or raw little-endian FP32 samples.
+Regenerate older directories to include the loud-noise references.
 The [generator](../Scripts/mossformer2-reference.py) repeats short recordings,
 runs the stock decoder with seed 1 for each input, and independently replays
 the same draws using a CPU generator. The model hook only records features
@@ -99,7 +129,9 @@ RUN_INTEGRATION_TESTS=1 \
 
 The [full tests](../Tests/AudioToolMLXIntegrationTests/MossFormer2WaveformTests.swift)
 cover 4 s, 4 s plus 1, 192 or 383 samples, 9.9, 10, 20, 20 plus one sample,
-20.5, 21.75, 22, 25, 30 and 120 s. Check that `testSharedDitherStages` and
+20.5, 21.75, 22, 25, 30 and 120 s. Both rows of each batch are checked
+against their own references, including two different 30 s recordings.
+Check that `testSharedDitherStages` and
 `testWholeWaveformFP32` actually ran. Locally they skip without the
 reference directory. The optional FP16 report needs the second weights path.
 

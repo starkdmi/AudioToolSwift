@@ -49,12 +49,13 @@ public struct PipelineConfiguration {
     public let normalizationMode: NormalizationMode
     public let resamplingQuality: ResamplingQuality
     
+    /// Load files at their original gain in FP32, like direct array inputs.
     public init(
-        enableFloat16: Bool = true,
+        enableFloat16: Bool = false,
         enableFastLayerNorm: Bool = true,
         enableVerboseLogging: Bool = false,
         enableProfiling: Bool = false,
-        normalizationMode: NormalizationMode = .automatic,
+        normalizationMode: NormalizationMode = .disabled,
         resamplingQuality: ResamplingQuality = .balanced,
         tailPolicy: MossFormer2TailPolicy = .complete
     ) {

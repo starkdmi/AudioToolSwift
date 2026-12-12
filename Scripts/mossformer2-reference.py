@@ -46,8 +46,8 @@ def load_model(package_dir, checkpoint):
 def write_noise(out):
     # Independently reproduce the CPU randn draws Kaldi consumes, including
     # a fresh draw for every overlapping sample. No generator in the model
-    # or in torchaudio is replaced. The 1 s row is a silent batch control.
-    sizes = {1 + (n - 1920) // 384 for n in (48000, *LENGTHS) if n <= 960000}
+    # or in torchaudio is replaced.
+    sizes = {1 + (n - 1920) // 384 for n in LENGTHS if n <= 960000}
     for frames in sorted(sizes):
         rng = torch.Generator().manual_seed(SEED)
         for i in range(40 if frames == 496 else 1):
@@ -63,6 +63,23 @@ def decode_with_stages(model, decode, args, audio, out):
 
     with model.register_forward_hook(record):
         return decode(model, torch.device("cpu"), audio[None], args)
+
+
+def write_padded_case(model, decode, args, out):
+    # At 30 s the window starting at 27 s has 3 s of loud audio then
+    # 1 s of decoder padding. Observe the first dither-only frame.
+    audio = np.random.default_rng(42).uniform(-0.8, 0.8, 30 * 48000).astype("<f4")
+    audio.tofile(out / "loud.f32")
+    rows = []
+
+    def record(module, inputs, outputs):
+        rows.append(inputs[0][0, 375, :60].detach().cpu().numpy().copy())
+
+    torch.manual_seed(SEED)
+    with model.register_forward_hook(record):
+        output = decode(model, torch.device("cpu"), audio[None], args)
+    rows[9].tofile(out / "padded-banks.f32")
+    np.asarray(output, dtype="<f4")[:audio.size].tofile(out / "loud.pt")
 
 
 @torch.inference_mode()
@@ -88,6 +105,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     x.tofile(out / "input.f32")
     write_noise(out)
+    write_padded_case(model, decode, args, out)
     for n in LENGTHS:
         # The extra sample is a separate input for the completion option.
         # Always keep the original n-sample run as well.

@@ -72,7 +72,7 @@ final class MossFormer2SEDirectDurationTests: XCTestCase {
     }
 
     /// One pass holds more the longer its input, and the residency manager admits a
-    /// model against what it may hold: the estimate for chunks, and 115 MB more for
+    /// model against what it may hold: the estimate for chunks, and 135 MB more for
     /// every second of one pass past the 4 s of a chunk.
     func testMemoryEstimateFollowsTheLimit() {
         let chunkedSingle = MossFormer2SE48KProvider(precision: .fp32, maxDirectDuration: 4)
@@ -82,8 +82,8 @@ final class MossFormer2SEDirectDurationTests: XCTestCase {
         // A limit under the length of a chunk still holds a chunk.
         XCTAssertEqual(MossFormer2SE48KProvider(maxDirectDuration: 0).estimatedMemoryBytes, 1_150_000_000)
 
-        XCTAssertEqual(MossFormer2SE48KProvider(maxDirectDuration: 10).estimatedMemoryBytes, 1_840_000_000)
-        XCTAssertEqual(MossFormer2SE48KProvider().estimatedMemoryBytes, 2_990_000_000)
-        XCTAssertEqual(MossFormer2SE48KProvider(precision: .fp16).estimatedMemoryBytes, 2_840_000_000)
+        XCTAssertEqual(MossFormer2SE48KProvider(maxDirectDuration: 10).estimatedMemoryBytes, 1_960_000_000)
+        XCTAssertEqual(MossFormer2SE48KProvider().estimatedMemoryBytes, 3_310_000_000)
+        XCTAssertEqual(MossFormer2SE48KProvider(precision: .fp16).estimatedMemoryBytes, 3_160_000_000)
     }
 }
