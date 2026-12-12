@@ -60,11 +60,10 @@ final class MossFormer2OverlapTests: MLXTestCase {
         let modelFrames = 1 + (samples.count - winLen) / hop
         let mask = MossFormer2Pipeline.extended(
             maskOfFrames(modelFrames), leading: lead / hop, toFrames: real.dim(-1))
-        let output = istft(
+        let output = MossFormer2Pipeline.inverseSTFT(
             real: (real * mask).expandedDimensions(axis: 0),
             imag: (imag * mask).expandedDimensions(axis: 0),
-            nFFT: winLen, hopLength: hop, winLength: winLen, window: window, center: false,
-            length: extendedAudio.dim(-1)
+            window: window, hop: hop
         ).squeezed(axis: 0)[lead..<(lead + samples.count)]
         return output.asArray(Float.self)
     }
@@ -83,6 +82,36 @@ final class MossFormer2OverlapTests: MLXTestCase {
     /// How many frames an STFT without centring takes of `length` samples.
     private func frames(_ length: Int) -> Int {
         1 + (length - winLen) / hop
+    }
+
+    func testInverseSTFTRoundTripsEachBatchMember() {
+        let window = hamming()
+        let length = winLen + 12 * hop
+        let input = noise(2 * length)
+        let batch = MLXArray(input).reshaped(2, length)
+        let (real, imag) = stft(batch, nFFT: winLen, hopLength: hop, window: window, center: false)
+        let output = MossFormer2Pipeline.inverseSTFT(real: real, imag: imag, window: window, hop: hop)
+        XCTAssertEqual(output.shape, [2, length])
+        let difference = zip(output.asArray(Float.self), input).map { $0 - $1 }
+        XCTAssertLessThan(peak(difference[...]), 1e-4)
+    }
+
+    func testInverseSTFTReleasesBuffersAcrossFrameCounts() {
+        let window = hamming()
+        func reconstruct(frames: Int) {
+            let spectrum = MLXArray.zeros([1, bins, frames])
+            let output = MossFormer2Pipeline.inverseSTFT(
+                real: spectrum, imag: spectrum, window: window, hop: hop)
+            eval(output)
+        }
+        reconstruct(frames: 504)
+        MLX.Stream.gpu.synchronize()
+        // Count live arrays only, excluding allocator reuse. Keeping a Float32
+        // buffer for each of these lengths would retain over 12 MB.
+        let baseline = GPU.activeMemory
+        for frames in 505...520 { reconstruct(frames: frames) }
+        MLX.Stream.gpu.synchronize()
+        XCTAssertLessThan(GPU.activeMemory - baseline, 4 * 1024 * 1024)
     }
 
     func testExtensionStartsAFrameAtEveryHop() {
