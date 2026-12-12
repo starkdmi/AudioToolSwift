@@ -252,6 +252,54 @@ public class MossFormer2Pipeline {
         }
     }
     
+    // MARK: - The end of a pass
+
+    /// The length an input has to be given, with zeros after it, for the STFT to put
+    /// its last samples under as many frames as its middle.
+    ///
+    /// The STFT here is not centred, as in the reference: frame `k` covers `winLen`
+    /// samples from `k * winInc`, and only whole frames are taken. So the last
+    /// `winLen - winInc` samples lie under fewer frames than the five that cover
+    /// the middle, and the samples after the last whole frame under none. The inverse
+    /// divides by the sum of the squared windows over a sample, which at the very
+    /// end is one window's edge, 0.08 for a Hamming window. A masked frame is not
+    /// small at its edges the way a windowed one is, so the division raises what it
+    /// holds there, and from the last whole frame to the end of the input there is
+    /// nothing to divide: the output is zeros.
+    ///
+    /// With the input extended to this length, a frame starts at every hop up to the
+    /// last sample. `extended(_:toFrames:)` gives those frames a mask.
+    internal static func lengthForCompleteOverlap(_ length: Int, winLen: Int, winInc: Int) -> Int {
+        guard length >= winLen, winInc > 0 else { return length }
+        return (length - 1) / winInc * winInc + winLen
+    }
+
+    /// `scaledAudio` with zeros after it up to `lengthForCompleteOverlap`, along its
+    /// last axis.
+    internal static func extendedForCompleteOverlap(
+        _ scaledAudio: MLXArray, args: PipelineConfiguration.Args
+    ) -> MLXArray {
+        let length = scaledAudio.dim(-1)
+        let complete = lengthForCompleteOverlap(length, winLen: args.winLen, winInc: args.winInc)
+        guard complete > length else { return scaledAudio }
+        var widths = [IntOrPair](repeating: IntOrPair(0), count: scaledAudio.ndim)
+        widths[scaledAudio.ndim - 1] = IntOrPair([0, complete - length])
+        return MLX.padded(scaledAudio, widths: widths)
+    }
+
+    /// `mask`, whose last axis is time, with its last frame repeated up to `frames`.
+    ///
+    /// The model predicts a mask for each whole frame of its input. The frames that
+    /// complete the overlap start inside the input's last window and run into the
+    /// zeros after it, and they take the mask of the last frame the model saw.
+    internal static func extended(_ mask: MLXArray, toFrames frames: Int) -> MLXArray {
+        let predicted = mask.dim(-1)
+        guard frames > predicted, predicted > 0 else { return mask }
+        let last = mask[.ellipsis, (predicted - 1)...]
+        return MLX.concatenated(
+            [mask, MLX.repeated(last, count: frames - predicted, axis: -1)], axis: -1)
+    }
+
     /// Process short audio (< 20 seconds) in one pass
     internal func processShortAudio(
         model: TestNet,
@@ -291,12 +339,15 @@ public class MossFormer2Pipeline {
         predMask = predMask[0]
         
         let window = createWindow(type: args.winType, length: args.winLen)
-        let spectrum = stft(scaledAudio, 
+        // Not centred, as in the reference, and extended so that the overlap is
+        // complete at the end: see `lengthForCompleteOverlap`.
+        let extendedAudio = Self.extendedForCompleteOverlap(scaledAudio, args: args)
+        let spectrum = stft(extendedAudio,
                            nFFT: args.fftLen, 
                            hopLength: args.winInc, 
                            winLength: args.winLen, 
                            window: window,
-                           center: false)  // Match Python default
+                           center: false)
         
         // spectrum is a tuple (real, imag) from STFT
         var (realPart, imagPart) = spectrum
@@ -327,6 +378,7 @@ public class MossFormer2Pipeline {
             predMask = predMask.squeezed(axis: 2)
         }
         
+        predMask = Self.extended(predMask, toFrames: realPart.dim(-1))
         let maskedReal = realPart * predMask
         let maskedImag = imagPart * predMask
         // Add batch dimension back for istft
@@ -339,13 +391,12 @@ public class MossFormer2Pipeline {
             hopLength: args.winInc,
             winLength: args.winLen,
             window: window,
-            center: false,  // Match Python default
-            length: audio.shape[0]  // Restore exact length matching
+            center: false,
+            length: extendedAudio.dim(-1)
         ).squeezed(axis: 0)  // Remove batch dimension after istft
-        
-        
-        // Scale back down to match Python behavior
-        return outputs / Self.MAX_WAV_VALUE
+
+        // Scale back down, and back to the length of the input
+        return outputs[0..<audio.shape[0]] / Self.MAX_WAV_VALUE
     }
     
     /// Process long audio (> 20 seconds) in segments
@@ -484,7 +535,10 @@ public class MossFormer2Pipeline {
         }
         
         let window = createWindow(type: args.winType, length: args.winLen)
-        let (realPart, imagPart) = stft(scaledAudio,
+        // Extended so that the overlap is complete at the end, as in
+        // `processShortAudio`.
+        let extendedAudio = Self.extendedForCompleteOverlap(scaledAudio, args: args)
+        let (realPart, imagPart) = stft(extendedAudio,
                                          nFFT: args.fftLen,
                                          hopLength: args.winInc,
                                          winLength: args.winLen,
@@ -496,6 +550,7 @@ public class MossFormer2Pipeline {
             real = real[0]
             imag = imag[0]
         }
+        predMask = Self.extended(predMask, toFrames: real.dim(-1))
         
         // Enhanced = clipped mask * spectrum
         let clippedMask = MLX.clip(predMask, min: 0.0, max: 1.0)
@@ -515,8 +570,8 @@ public class MossFormer2Pipeline {
             winLength: args.winLen,
             window: window,
             center: false,
-            length: audio.shape[0]
-        ).squeezed(axis: 0) / Self.MAX_WAV_VALUE
+            length: extendedAudio.dim(-1)
+        ).squeezed(axis: 0)[0..<audio.shape[0]] / Self.MAX_WAV_VALUE
         
         let background = istft(
             real: bgReal.expandedDimensions(axis: 0),
@@ -526,8 +581,8 @@ public class MossFormer2Pipeline {
             winLength: args.winLen,
             window: window,
             center: false,
-            length: audio.shape[0]
-        ).squeezed(axis: 0) / Self.MAX_WAV_VALUE
+            length: extendedAudio.dim(-1)
+        ).squeezed(axis: 0)[0..<audio.shape[0]] / Self.MAX_WAV_VALUE
         
         return BackgroundExtractionResult(enhanced: enhanced, background: background)
     }

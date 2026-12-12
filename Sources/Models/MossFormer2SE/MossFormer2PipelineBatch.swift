@@ -236,8 +236,9 @@ extension MossFormer2Pipeline {
         // Process STFT for entire batch at once
         let window = createWindow(type: args.winType, length: args.winLen)
         
-        // Scale entire batch
-        let scaledBatch = audioBatch * Self.MAX_WAV_VALUE
+        // Scale entire batch, and extend it so that the overlap is complete at the
+        // end: see `lengthForCompleteOverlap`.
+        let scaledBatch = Self.extendedForCompleteOverlap(audioBatch * Self.MAX_WAV_VALUE, args: args)
         
         // Batch STFT
         let (batchReal, batchImag) = stft(
@@ -261,28 +262,24 @@ extension MossFormer2Pipeline {
         let alignedImag: MLXArray
         let alignedMasks: MLXArray
         
-        if maskFrames != timeFrames {
-            if maskFrames > timeFrames {
-                alignedReal = batchReal
-                alignedImag = batchImag
-                alignedMasks = batchMasks[0..., 0..., 0..<timeFrames]
-            } else {
-                alignedReal = batchReal[0..., 0..., 0..<maskFrames]
-                alignedImag = batchImag[0..., 0..., 0..<maskFrames]
-                alignedMasks = batchMasks
-            }
-        } else {
+        if maskFrames > timeFrames {
             alignedReal = batchReal
             alignedImag = batchImag
-            alignedMasks = batchMasks
+            alignedMasks = batchMasks[0..., 0..., 0..<timeFrames]
+        } else {
+            // The frames that complete the overlap take the mask of the last frame
+            // the model saw.
+            alignedReal = batchReal
+            alignedImag = batchImag
+            alignedMasks = Self.extended(batchMasks, toFrames: timeFrames)
         }
         
         // Apply masks
         let maskedReal = alignedReal * alignedMasks
         let maskedImag = alignedImag * alignedMasks
         
-        // Batch iSTFT using the proven mlxOptimizedISTFT
-        let maxAudioLength = originalLengths.max() ?? 0
+        // Batch iSTFT using the proven mlxOptimizedISTFT, over the extended length.
+        // Each result is cut back to its input's length below.
         let batchOutput = istft(
             real: maskedReal,
             imag: maskedImag,
@@ -291,7 +288,7 @@ extension MossFormer2Pipeline {
             winLength: args.winLen,
             window: window,
             center: false,
-            length: maxAudioLength
+            length: scaledBatch.dim(-1)
         )
         
         // Scale back down and extract individual results
