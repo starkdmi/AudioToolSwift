@@ -28,7 +28,9 @@ public struct MLXEnhancedWithBackground: Sendable {
 // MARK: - MossFormer2 SE 48K Provider
 
 /// MLX MossFormer2 Speech Enhancement (48kHz)
-/// Chunking: 4s chunks, 25% overlap, discard-edges (from benchmarks)
+///
+/// One pass through the model up to ``maxDirectDuration``, and 4 s chunks with a
+/// 25% overlap and discarded edges beyond it, as ClearerVoice-Studio decodes.
 public actor MossFormer2SE48KProvider: SpeechEnhancer {
     
     /// HuggingFace repository for model weights
@@ -68,20 +70,82 @@ public actor MossFormer2SE48KProvider: SpeechEnhancer {
 
     /// Chunking config: 4s chunks, 25% overlap, discard-edges
     private let chunkingConfig = ChunkingConfig.mossformer2SE48K()
-    
-    /// Max audio duration that can be processed without chunking (seconds)
-    private let maxDirectDuration: Float = 4.0
-    
+
+    /// Where ClearerVoice-Studio stops decoding in one pass: its
+    /// `one_time_decode_length`, in seconds.
+    public static let referenceDirectDuration: TimeInterval = 20
+
+    /// The longest input, in seconds, that goes through the model in one pass. A
+    /// longer one is cut into 4 s chunks every 3 s, and the middle of each is kept.
+    ///
+    /// The default is the reference's 20 s, so that an input the reference decodes
+    /// whole is decoded whole here. The model attends over everything it is given,
+    /// and a chunk gives it 4 s, so the two ways do not return the same samples: on
+    /// clean speech they are 35 dB apart, and on a television soundtrack, which the
+    /// model takes down by 20 dB, the difference is as large as the output.
+    ///
+    /// How well speech comes through was the same either way where it was
+    /// measured. A studio sentence was mixed with pink noise and with that
+    /// soundtrack at 0 and 10 dB, 10 s and 20 s long, and the output scored by its
+    /// scale-invariant SDR against the sentence between 100 Hz and 8 kHz. One pass
+    /// and chunks are within 0.03 dB of each other in seven of the eight, and one
+    /// pass is 0.4 dB ahead in the eighth: 10 s with the soundtrack at 0 dB, whose
+    /// last chunk is one second of input in front of three of padding.
+    ///
+    /// What one pass costs is memory, which grows with the input where a chunk's
+    /// does not, and what it gains is speed. On an M1 Pro with the fp32 checkpoint,
+    /// as seconds of audio per second and the largest footprint of the process:
+    ///
+    /// | Input | In chunks      | In one pass    |
+    /// | ----: | -------------- | -------------- |
+    /// |   4 s | 31x, 0.75 GB   | 31x, 0.77 GB   |
+    /// |  10 s | 19x, 0.75 GB   | 35x, 1.44 GB   |
+    /// |  20 s | 21x, 0.74 GB   | 45x, 2.48 GB   |
+    ///
+    /// Pass 4 to keep the memory of a chunk at every length. A value above the
+    /// reference's 20 s is taken as 20, because past that the model's own pipeline
+    /// works in windows as well, and a negative one as 0.
+    public nonisolated let maxDirectDuration: TimeInterval
+
     /// Initialize with precision (auto-downloads from HuggingFace)
     public init(precision: ModelPrecision = .fp32) {
+        self.init(precision: precision, maxDirectDuration: Self.referenceDirectDuration)
+    }
+
+    /// Initialize with precision and the longest input to enhance in one pass
+    /// - Parameters:
+    ///   - precision: Which published checkpoint to load.
+    ///   - maxDirectDuration: See ``maxDirectDuration``.
+    public init(precision: ModelPrecision = .fp32, maxDirectDuration: TimeInterval) {
         self.weightsPath = nil
         self.precision = precision
+        self.maxDirectDuration = Self.directDuration(maxDirectDuration)
     }
-    
+
     /// Initialize with explicit weights path (no download)
     public init(weightsPath: String) {
+        self.init(weightsPath: weightsPath, maxDirectDuration: Self.referenceDirectDuration)
+    }
+
+    /// Initialize with explicit weights path and the longest input to enhance in one
+    /// pass
+    /// - Parameters:
+    ///   - weightsPath: An fp32 checkpoint on disk.
+    ///   - maxDirectDuration: See ``maxDirectDuration``.
+    public init(weightsPath: String, maxDirectDuration: TimeInterval) {
         self.weightsPath = weightsPath
         self.precision = .fp32
+        self.maxDirectDuration = Self.directDuration(maxDirectDuration)
+    }
+
+    private static func directDuration(_ requested: TimeInterval) -> TimeInterval {
+        guard !requested.isNaN else { return referenceDirectDuration }
+        return min(max(requested, 0), referenceDirectDuration)
+    }
+
+    /// Whether an input of this many samples goes through the model in one pass.
+    private func fitsOnePass(_ sampleCount: Int) -> Bool {
+        Double(sampleCount) <= maxDirectDuration * Double(sampleRate)
     }
     
     /// Load model weights (downloads if not cached)
@@ -141,14 +205,13 @@ public actor MossFormer2SE48KProvider: SpeechEnhancer {
         }
         
         try validateSampleRate(input)
-        let durationSeconds = Float(input.samples.count) / Float(input.sampleRate)
-        
+
         // Use chunking for longer audio
-        if durationSeconds > maxDirectDuration {
+        guard fitsOnePass(input.samples.count) else {
             return try await processWithChunking(input, pipeline: pipeline)
         }
-        
-        // Direct processing for short audio
+
+        // One pass for the rest
         return try await processChunk(input.samples, pipeline: pipeline)
     }
     
@@ -291,10 +354,8 @@ public actor MossFormer2SE48KProvider: SpeechEnhancer {
         }
         try validateInputFormat(input)
 
-        let durationSeconds = Float(input.samples.count) / Float(sampleRate)
-
         // Short audio goes through in one pass, exactly as `process` does.
-        if durationSeconds <= maxDirectDuration {
+        if fitsOnePass(input.samples.count) {
             let pair = try backgroundChunk(input.samples, pipeline: pipeline, gamma: gamma)
             return MLXEnhancedWithBackground(
                 enhanced: AudioBuffer(samples: pair[0], sampleRate: sampleRate, channels: 1),
@@ -360,10 +421,10 @@ extension MossFormer2SE48KProvider: StreamableOutput {
         
         let audio = input.samples
         let totalLength = audio.count
-        let durationSeconds = Float(totalLength) / Float(sampleRate)
-        
-        // For short audio, just yield single result
-        if durationSeconds <= maxDirectDuration {
+
+        // What `process` takes in one pass is one result here too, so that the two
+        // return the same audio.
+        if fitsOnePass(totalLength) {
             let result = try await processChunk(audio, pipeline: pipeline)
             if case .terminated = continuation.yield(result) { throw CancellationError() }
             continuation.finish()
@@ -441,10 +502,22 @@ extension MossFormer2SE48KProvider: ManagedModel {
     ///
     /// Two figures rather than five, because the spread across the quantized widths
     /// is 100 MiB and the residency manager is choosing whether to keep a model, not
-    /// billing for it. Chunked at 4 s, so this does not grow with input length.
+    /// billing for it.
+    ///
+    /// Those 30 s are chunked, and chunks hold the same at any length. An input
+    /// taken in one pass holds more the longer it is: at fp32, 0.77 GiB at 4 s,
+    /// 1.44 GiB at 10 s and 2.48 GiB at 20 s, which is 115 MB for each second past
+    /// the length of a chunk. The estimate is for the longest input this provider
+    /// takes in one pass, ``maxDirectDuration``, since that is what it may be asked
+    /// to hold. The growth was measured at fp32 and is charged to every precision.
     public nonisolated var estimatedMemoryBytes: Int {
-        precision == .fp32 ? 1_150_000_000 : 1_000_000_000
+        let chunked = precision == .fp32 ? 1_150_000_000 : 1_000_000_000
+        let secondsPastAChunk = max(0, maxDirectDuration - Double(chunkingConfig.chunkDuration))
+        return chunked + Int(secondsPastAChunk * Double(Self.onePassBytesPerSecond))
     }
+
+    /// What a second of input adds to the footprint of one pass.
+    private static let onePassBytesPerSecond = 115_000_000
     
     /// Check if the model is currently loaded
     public func checkIfLoaded() async -> Bool { pipeline != nil }

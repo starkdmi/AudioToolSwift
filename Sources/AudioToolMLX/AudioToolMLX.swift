@@ -25,12 +25,38 @@ public struct MLXProviders {
     ) -> MossFormer2SE48KProvider {
         MossFormer2SE48KProvider(precision: precision)
     }
-    
+
+    /// Create MossFormer2 SE 48K enhancer with the longest input it enhances in one
+    /// pass
+    /// - Parameters:
+    ///   - precision: Model precision (.fp32 or .fp16)
+    ///   - maxDirectDuration: In seconds. See
+    ///     ``MossFormer2SE48KProvider/maxDirectDuration``.
+    public static func mossformer2SE48K(
+        precision: ModelPrecision = .fp32,
+        maxDirectDuration: TimeInterval
+    ) -> MossFormer2SE48KProvider {
+        MossFormer2SE48KProvider(precision: precision, maxDirectDuration: maxDirectDuration)
+    }
+
     /// Create MossFormer2 SE 48K enhancer with explicit weights path
     public static func mossformer2SE48K(weightsPath: String) -> MossFormer2SE48KProvider {
         MossFormer2SE48KProvider(weightsPath: weightsPath)
     }
-    
+
+    /// Create MossFormer2 SE 48K enhancer with explicit weights path and the longest
+    /// input it enhances in one pass
+    /// - Parameters:
+    ///   - weightsPath: An fp32 checkpoint on disk.
+    ///   - maxDirectDuration: In seconds. See
+    ///     ``MossFormer2SE48KProvider/maxDirectDuration``.
+    public static func mossformer2SE48K(
+        weightsPath: String,
+        maxDirectDuration: TimeInterval
+    ) -> MossFormer2SE48KProvider {
+        MossFormer2SE48KProvider(weightsPath: weightsPath, maxDirectDuration: maxDirectDuration)
+    }
+
     /// Create FRCRN SE 16K enhancer
     public static func frcrnSE16K(weightsPath: String) -> FRCRNSE16KProvider {
         FRCRNSE16KProvider(weightsPath: weightsPath)

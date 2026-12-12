@@ -260,6 +260,44 @@ the top heading until it ships.
 
 ### Changed
 
+- **MossFormer2 SE 48K enhances up to 20 s in one pass.** ClearerVoice-Studio
+  decodes an input whole up to 20 s and in 4 s windows past that. The provider
+  worked in 4 s chunks from 4 s, so an input between the two was not enhanced
+  the way the reference enhances it. The model attends over everything it is
+  given, and the two ways do not return the same samples: on clean speech they
+  are 35 dB apart, and on a television soundtrack, which the model takes down
+  by 20 dB, the difference is as large as the output.
+
+  `MossFormer2SE48KProvider` and `MLXProviders.mossformer2SE48K` take the limit
+  as `maxDirectDuration`, 20 s unless given. `process`,
+  `processWithBackground` and `processStream` follow it alike, so a stream of
+  an input up to 20 s is now one buffer. Past 20 s nothing changes.
+
+  One pass is faster and holds more memory. On an M1 Pro with the fp32
+  checkpoint a 10 s input runs at 35x realtime in 1.44 GB where chunks ran at
+  19x in 0.75 GB, and a 20 s input at 45x in 2.48 GB against 21x in 0.74 GB.
+  `maxDirectDuration: 4` gives the old behaviour back, with the memory of one
+  chunk at every length. The provider's `estimatedMemoryBytes`, which the
+  engine admits models against, follows the limit: 3.0 GB at 20 s where it is
+  1.15 GB at 4 s.
+
+  How well speech comes through was the same where it was measured. A studio
+  sentence mixed with pink noise and with that soundtrack at 0 and 10 dB, 10 s
+  and 20 s long, scores within 0.03 dB either way in seven of the eight
+  mixtures, by scale-invariant SDR against the sentence between 100 Hz and
+  8 kHz. One pass is 0.4 dB ahead in the eighth, whose last chunk is one second
+  of input in front of three of padding.
+
+  Against ClearerVoice-Studio's own output, from PyTorch with the same
+  checkpoint and Kaldi's dither off on both sides so that a run repeats, one
+  pass is what agrees. On clean speech of 6 s and on speech mixed with the
+  soundtrack at 0 dB, 6, 10 and 20 s long, it is 48.1 to 57.5 dB from the
+  reference where chunks from 4 s are 9.1 to 13.7 dB from it. On the soundtrack
+  alone one pass is 3.5 to 5.3 dB away and chunks -2.9 to 1.5 dB. What is left
+  in one pass is the filterbank's: SwiftAudio 1.6.0 pre-emphasizes the first
+  sample of each frame differently from Kaldi, and with that corrected the same
+  comparison gives 107.5 to 116.3 dB on all three.
+
 - **Resampling is band-limited by default.** `ResamplingQuality` gains
   `.kaiserBest`, resampy's `kaiser_best` design in SwiftAudio's polyphase
   engine, and it replaces `.balanced` as the default of

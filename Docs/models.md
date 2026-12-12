@@ -29,6 +29,12 @@ MossFormerGAN is compiled for Core ML, so its precision is fixed at conversion
 time and the two variants are separate packages; **FP16 is faster and uses 5.5x
 less memory** than FP32, the clearest precision win in the package.
 
+MossFormer2 SE takes an input in one pass up to 20 s, as its reference does, and
+in 4 s chunks past that. One pass is about twice as fast and its memory grows
+with the input, to 2.5 GiB at 20 s against 0.75 GiB in chunks.
+`MossFormer2SE48KProvider(maxDirectDuration: 4)` chunks from 4 s and keeps the
+memory of one chunk at every length.
+
 **Voice Isolator** is the [Inworld](https://huggingface.co/inworld/voice-isolator)
 model, ported in [VoiceIsolatorMLX](https://github.com/starkdmi/VoiceIsolatorMLX)
 — the only model here that comes from a package rather than from

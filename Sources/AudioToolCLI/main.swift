@@ -269,11 +269,11 @@ func runFRCRNWithBackground(inputPath: String, outputPath: String, weightsPath: 
     print("✓ Saved: \(backgroundPath)")
 }
 
-// MARK: - MossFormer2 SE with Chunking
+// MARK: - MossFormer2 SE
 
 func runMossFormer2SE(inputPath: String, outputPath: String, weightsPath: String?) async throws {
-    print("\n=== MossFormer2 SE 48K with Chunking ===")
-    print("Chunking: 4s chunks, 25% overlap, discard-edges")
+    print("\n=== MossFormer2 SE 48K ===")
+    print("One pass up to 20s, then 4s chunks, 25% overlap, discard-edges")
 
     // `--weights` was accepted and then ignored here, unlike every neighbouring
     // command. That mattered once quantized checkpoints existed: the precision is
