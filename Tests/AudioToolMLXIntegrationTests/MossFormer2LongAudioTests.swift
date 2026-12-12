@@ -6,6 +6,8 @@
 //
 
 import XCTest
+import AudioToolCore
+import AudioToolMLX
 @preconcurrency import MLX
 @testable import Mossformer2MLXSwift
 
@@ -56,18 +58,31 @@ final class MossFormer2LongAudioTests: MLXTestCase {
 }
 
 final class MossFormer2LongAudioModelTests: IntegrationTestCase {
-    private func loadPipeline() throws -> MossFormer2Pipeline {
-        guard let path = ProcessInfo.processInfo.environment["AUDIOTOOL_MOSSFORMER2_SE_WEIGHTS"] else {
-            throw XCTSkip("Set AUDIOTOOL_MOSSFORMER2_SE_WEIGHTS to the SE 48 kHz checkpoint")
+    private func weightsPath() async throws -> String {
+        let environment = ProcessInfo.processInfo.environment
+        if let path = environment["AUDIOTOOL_MOSSFORMER2_SE_WEIGHTS"] {
+            try XCTSkipUnless(FileManager.default.isReadableFile(atPath: path), "Unreadable SE checkpoint")
+            return path
         }
+        guard environment["AUDIOTOOL_DOWNLOAD_MOSSFORMER2_SE"] == "1" else {
+            throw XCTSkip("Set AUDIOTOOL_MOSSFORMER2_SE_WEIGHTS to the FP32 SE checkpoint")
+        }
+        let file = ModelPrecision.fp32.weightsFilename
+        let directory = try await ModelDownloader.shared.downloadAndGetPath(
+            repo: MossFormer2SE48KProvider.repo, matching: [file])
+        return directory.appendingPathComponent(file).path
+    }
+
+    func loadPipeline() async throws -> MossFormer2Pipeline {
+        let path = try await weightsPath()
         let pipeline = MossFormer2Pipeline(configuration: PipelineConfiguration(
             enableFloat16: false, normalizationMode: .disabled))
         try pipeline.loadWeights(from: path)
         return pipeline
     }
 
-    func testStandaloneAndBatchKeepTheLastHalfSecond() throws {
-        let pipeline = try loadPipeline()
+    func testStandaloneAndBatchKeepTheLastHalfSecond() async throws {
+        let pipeline = try await loadPipeline()
         let rate = 48_000
         let period = (0..<rate).map { i in
             Float(0.25 * sin(2 * Double.pi * 220 * Double(i) / Double(rate)))
@@ -86,8 +101,26 @@ final class MossFormer2LongAudioModelTests: IntegrationTestCase {
         checkTail(batch[1], count: 25 * rate, start: 24 * rate + rate / 2)
     }
 
-    func testHumDoesNotReturnAtTheEndOfTheLastWindow() throws {
-        let pipeline = try loadPipeline()
+    func testStreamKeepsTheLastPartialStride() async throws {
+        let path = try await weightsPath()
+        let provider = MossFormer2SE48KProvider(weightsPath: path)
+        try await provider.load()
+        let count = 1_044_000 // 21.75 s, including 0.25 s the old loop dropped.
+        let samples = (0..<count).map { i in
+            Float(0.25 * sin(2 * Double.pi * 220 * Double(i) / 48_000))
+        }
+        let input = AudioBuffer(samples: samples, sampleRate: 48_000, channels: 1)
+        var output: [Float] = []
+        for try await chunk in provider.processStream(input) {
+            output.append(contentsOf: chunk.samples)
+        }
+        XCTAssertEqual(output.count, count)
+        XCTAssertTrue(output.allSatisfy(\.isFinite))
+        XCTAssertTrue(output.suffix(480).contains { $0 != 0 })
+    }
+
+    func testHumDoesNotReturnAtTheEndOfTheLastWindow() async throws {
+        let pipeline = try await loadPipeline()
         // End near a 50 Hz crest. At 21.75 s, the old final pass saw
         // 0.75 s of hum followed by 3.25 s of digital silence.
         let period = (0..<960).map { i in

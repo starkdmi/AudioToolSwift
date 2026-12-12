@@ -255,6 +255,21 @@ DemucsProvider(weightsDirectory: "...")          // one .safetensors per stem
 USSProviders.separation(weightsPath: "...resunet30_fp16.safetensors")
 ```
 
+The MossFormer2 SE and Kokoro parity tests use local weights. Stage the debug
+metallib first as above, then run
+
+```bash
+RUN_INTEGRATION_TESTS=1 \
+  AUDIOTOOL_MOSSFORMER2_SE_WEIGHTS=/path/to/model_fp32.safetensors \
+  AUDIOTOOL_KOKORO_WEIGHTS=/path/to/kokoro-mlx \
+  swift test --filter 'MossFormer2LongAudioModelTests|KokoroDurationParityTests'
+```
+
+The Kokoro directory contains `kokoro-v1_0.safetensors` and
+`voices/af_heart.safetensors`. CI sets `AUDIOTOOL_DOWNLOAD_MOSSFORMER2_SE=1`
+to fetch the pinned FP32 checkpoint when no local SE path is supplied.
+See [the parity measurements](Docs/audio-parity.md) for reference settings.
+
 USS model tests read that path from the environment and skip without it:
 
 ```bash

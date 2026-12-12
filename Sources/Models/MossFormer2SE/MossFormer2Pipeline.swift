@@ -361,38 +361,24 @@ public class MossFormer2Pipeline {
         audio: MLXArray,
         args: PipelineConfiguration.Args
     ) throws -> MLXArray {
-        // Add batch dimension for compute_fbank
-        // let audioBatch = audio.reshaped([1, -1])
-        
-        // STFT should be applied to scaled audio to match Python
         let scaledAudio = audio * Self.MAX_WAV_VALUE
-        
-        // Scale audio by MAX_WAV_VALUE before computing fbank
-        // let scaledAudioBatch = audioBatch * Self.MAX_WAV_VALUE
-        let scaledAudioBatch = scaledAudio.reshaped([1, -1])
-        
-        var fbanks = Fbank.computeFbank(scaledAudioBatch, args: args.fbankArgs)
-        
-        // Compute deltas for filter banks
-        let fbankTr = fbanks.transposed(1, 0)
-        let fbankDelta = try Fbank.computeDeltas(fbankTr)
-        let fbankDeltaDelta = try Fbank.computeDeltas(fbankDelta)
-        
-        // Transpose back and concatenate
-        fbanks = MLX.concatenated([
-            fbanks,
-            fbankDelta.transposed(1, 0),
-            fbankDeltaDelta.transposed(1, 0)
-        ], axis: 1)
-        
-        // Add batch dimension and pass through model
-        fbanks = fbanks.expandedDimensions(axis: 0)
-        let outList = model(fbanks)
-        var predMask = outList.last!  // Get the predicted mask
-        
-        // Remove batch dimension for STFT masking
-        predMask = predMask[0]
-        
+        let banks = Fbank.computeFbank(scaledAudio.reshaped([1, -1]), args: args.fbankArgs)
+        let features = try Self.features(from: banks)
+        let mask = model(features).last!
+        return reconstruct(scaledAudio: scaledAudio, mask: mask, args: args)
+    }
+
+    /// Stack the Kaldi banks, first differences and second differences in training order.
+    static func features(from banks: MLXArray) throws -> MLXArray {
+        let delta = try Fbank.computeDeltas(banks.transposed(1, 0))
+        let acceleration = try Fbank.computeDeltas(delta)
+        return MLX.concatenated([
+            banks, delta.transposed(1, 0), acceleration.transposed(1, 0)
+        ], axis: 1).expandedDimensions(axis: 0)
+    }
+
+    /// Apply one predicted mask to the scaled input and return samples at the original level.
+    func reconstruct(scaledAudio: MLXArray, mask: MLXArray, args: PipelineConfiguration.Args) -> MLXArray {
         let window = createWindow(type: args.winType, length: args.winLen)
         // Not centred, as in the reference, and extended so that the overlap is
         // complete at both ends: see `overlapExtension`.
@@ -413,27 +399,8 @@ public class MossFormer2Pipeline {
             imagPart = imagPart[0]
         }
         
-        // Transpose mask and apply to spectrum
-        predMask = predMask.transposed(1, 0).expandedDimensions(axis: -1)
-        
-        // Trim mask to match STFT output time dimension if needed
-        /*if predMask.shape[1] != realPart.shape[1] {
-            if predMask.shape[1] > realPart.shape[1] {
-                // Mask has more frames, trim it
-                predMask = predMask[0..., 0..<realPart.shape[1], 0...]
-            } else {
-                // Spectrum has more frames, trim it
-                realPart = realPart[0..., 0..<predMask.shape[1]]
-                imagPart = imagPart[0..., 0..<predMask.shape[1]]
-            }
-        }*/
-        
-        // Remove the extra dimension from predMask if it exists
-        if predMask.ndim == 3 && predMask.shape[2] == 1 {
-            predMask = predMask.squeezed(axis: 2)
-        }
-        
-        predMask = Self.extended(predMask, leading: lead / args.winInc, toFrames: realPart.dim(-1))
+        let predMask = Self.extended(
+            mask[0].transposed(1, 0), leading: lead / args.winInc, toFrames: realPart.dim(-1))
         let maskedReal = realPart * predMask
         let maskedImag = imagPart * predMask
         let outputs = Self.inverseSTFT(
@@ -442,7 +409,7 @@ public class MossFormer2Pipeline {
         ).squeezed(axis: 0)
 
         // Scale back down, and back to the input: what lies between the zeros
-        return outputs[lead..<(lead + audio.shape[0])] / Self.MAX_WAV_VALUE
+        return outputs[lead..<(lead + scaledAudio.shape[0])] / Self.MAX_WAV_VALUE
     }
     
     /// Process long audio (> 20 seconds) in segments

@@ -392,7 +392,7 @@ public final class KokoroTTS {
   ///   - inputLengths: Length of input sequence
   ///   - textMask: Mask for text padding
   ///   - inputIds: Original token IDs before padding
-  private func prepareInputTensors(_ phonemizedText: String) throws -> (MLXArray, MLXArray, MLXArray, MLXArray, [Int]) {
+  func prepareInputTensors(_ phonemizedText: String) throws -> (MLXArray, MLXArray, MLXArray, MLXArray, [Int]) {
     // Tokenize phonemized text
     let inputIds = Tokenizer.tokenize(phonemizedText: phonemizedText)
     
@@ -428,7 +428,7 @@ public final class KokoroTTS {
   /// - Returns: Tuple of (globalStyle, acousticStyle)
   ///   - globalStyle: Style embedding for prosody/duration (indices 128+)
   ///   - acousticStyle: Style embedding for acoustic features (indices 0-127)
-  private func extractStyleEmbeddings(from voice: MLXArray, tokenCount: Int) -> (MLXArray, MLXArray) {
+  func extractStyleEmbeddings(from voice: MLXArray, tokenCount: Int) -> (MLXArray, MLXArray) {
     // Extract reference style from voice embedding
     let referenceStyle = voice[tokenCount - 1, 0 ... 1, 0...]
     
@@ -440,7 +440,7 @@ public final class KokoroTTS {
   }
   
   /// Encodes text with BERT and generates duration prediction features.
-  private func encodeBERTAndDuration(
+  func encodeBERTAndDuration(
     inputIds: MLXArray,
     attentionMask: MLXArray,
     inputLengths: MLXArray,
@@ -470,7 +470,7 @@ public final class KokoroTTS {
   ///   - batchSize: Size of the input batch
   ///   - speed: Speech speed multiplier
   /// - Returns: Predicted durations and alignment target matrix for duration expansion
-  private func predictDurations(features: MLXArray, batchSize: Int, speed: Float) -> ([Int32], MLXArray) {
+  func predictDurations(features: MLXArray, batchSize: Int, speed: Float) -> ([Int32], MLXArray) {
     // Pass through LSTM
     let (lstmOutput, _) = predictorLSTM(features)
     

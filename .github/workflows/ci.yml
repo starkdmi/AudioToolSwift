@@ -223,8 +223,8 @@ jobs:
   #
   # Scope is what a runner can actually do: the FluidAudio suites read tracked
   # CC0/CC-BY fixtures and download their own models, and the CLI smoke test runs
-  # FRCRN end to end. The MLX suites that load weights all reach for the sibling
-  # research checkout and skip here, which is why they are not the target.
+  # FRCRN end to end. MossFormer2 SE uses synthetic input and the pinned FP32
+  # checkpoint, so these tests also run without the sibling research checkout.
   integration:
     name: Model-backed tests
     runs-on: macos-26
@@ -259,8 +259,8 @@ jobs:
           key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
-      # ~700 MB cold: Parakeet, Sortformer, the diarization models FluidAudio
-      # fetches itself, and the 56 MB FRCRN checkpoint the smoke test needs. The
+      # ~920 MB cold: Parakeet, Sortformer, the diarization models FluidAudio
+      # fetches itself, the FP32 SE checkpoint and the FRCRN smoke test. The
       # key changes when the pinned repositories or revisions do, which is exactly
       # when the cache should be discarded.
       - name: Cache model weights
@@ -281,7 +281,7 @@ jobs:
           # weights forever. MODEL_CACHE_EPOCH is the manual lever for that - bump it
           # to force a cold download - and the ISO week keeps it from going stale
           # unattended for longer than seven days.
-          key: models-${{ runner.os }}-${{ env.MODEL_CACHE_EPOCH }}-${{ steps.week.outputs.week }}-${{ hashFiles('Sources/AudioToolCore/Services/ModelCatalog.swift', 'Package.resolved') }}
+          key: models-${{ runner.os }}-${{ env.MODEL_CACHE_EPOCH }}-${{ steps.week.outputs.week }}-${{ hashFiles('Sources/AudioToolCore/Services/ModelCatalog.swift', 'Sources/AudioToolCore/Services/ModelPins.swift', 'Package.resolved') }}
 
       - name: Build
         run: swift build --build-tests
@@ -306,6 +306,12 @@ jobs:
       # which is what mlx and mlx-swift-lm upstream do for their Metal suites.
       - name: Probe Metal execution
         run: swift test --filter MLXSTFTRoundTripTests
+
+      - name: MossFormer2 SE parity and long recordings
+        env:
+          RUN_INTEGRATION_TESTS: "1"
+          AUDIOTOOL_DOWNLOAD_MOSSFORMER2_SE: "1"
+        run: swift test --filter MossFormer2LongAudioModelTests
 
       # 84 tests: VAD, transcription including the chunk-boundary regression,
       # diarization, Sortformer, streaming and the SE pipelines. Two skip for want

@@ -1,0 +1,55 @@
+//
+//  KokoroDurationParityTests.swift
+//  AudioToolMLXIntegrationTests
+//
+//  Isolate the duration encoder from pronunciation and decoder noise.
+//
+
+import XCTest
+@testable import KokoroSwift
+@preconcurrency import MLX
+
+final class KokoroDurationParityTests: IntegrationTestCase {
+    func testEncoderAndRoundedDurationsAgainstPyTorch() throws {
+        guard let directory = ProcessInfo.processInfo.environment["AUDIOTOOL_KOKORO_WEIGHTS"] else {
+            throw XCTSkip("Set AUDIOTOOL_KOKORO_WEIGHTS to the Kokoro MLX model directory")
+        }
+        let root = URL(fileURLWithPath: directory)
+        let model = try KokoroTTS(modelPath: root.appendingPathComponent("kokoro-v1_0.safetensors"), g2p: .misaki)
+        let voices = try MLX.loadArrays(url: root.appendingPathComponent("voices/af_heart.safetensors"))
+        let voice = try XCTUnwrap(voices["voice"] ?? voices.values.first)
+
+        // "Yesterday she read the entire book before lunch." One token is
+        // within 0.0005 frames of a rounding boundary in kokoro 0.9.4.
+        let phonemes = "jˈɛstədA ʃiː ɹˈɛd ði ɪntˈIə bˈʊk bɪfˈɔː lˈʌnʧ."
+        let (ids, attention, lengths, mask, tokens) = try model.prepareInputTensors(phonemes)
+        let (style, _) = model.extractStyleEmbeddings(from: voice, tokenCount: tokens.count)
+        let features = model.encodeBERTAndDuration(
+            inputIds: ids, attentionMask: attention, inputLengths: lengths, textMask: mask, style: style)
+        XCTAssertEqual(features.shape, [1, 48, 640])
+        let values = features.asArray(Float.self)
+        XCTAssertTrue(values.allSatisfy(\.isFinite))
+        // Probe a different encoder channel for each phoneme. The final 128
+        // channels repeat the style vector and do not test the encoder.
+        let expected: [Float] = [
+            -0.196239352, -0.0330237746, 0.230991349, -0.189529538, -0.0932906866, 0.162150741,
+            -0.586024582, 6.70365989e-06, -0.224057049, -0.0839968696, 0.0942754894, -0.194736779,
+            -0.751250148, -0.156041354, 0.109020293, -0.00501871109, 0.41794312, -0.172960222,
+            -0.327299178, -0.0246523693, 0.169314653, 0.380409658, 0.217868686, -0.218360022,
+            0.342713863, 0.00701591, -0.259534121, 0.548533797, -0.869669199, -0.302049279,
+            -0.275097549, 0.069059819, -0.105062261, -0.0195288286, 0.0225662459, 0.830737352,
+            -0.0226548649, 0.0167168546, -0.12867409, -0.221526518, -0.340004623, 0.0104393885,
+            -0.320022374, 0.0449961908, 0.431317598, 0.27469331, 0.146096915, -0.553104818
+        ]
+        guard values.count == expected.count * 640 else { return XCTFail("Unexpected encoder length") }
+        for (i, value) in expected.enumerated() {
+            XCTAssertEqual(values[i * 640 + (i * 73) % 512], value, accuracy: 0.0002, "token \(i)")
+        }
+        let (durations, _) = model.predictDurations(features: features, batchSize: ids.shape[1], speed: 1)
+        XCTAssertEqual(durations, [
+            16, 2, 2, 2, 2, 2, 2, 4, 6, 3, 1, 1, 1, 2, 1, 2,
+            1, 1, 1, 1, 2, 2, 2, 4, 3, 4, 3, 2, 2, 1, 2, 2,
+            2, 2, 2, 3, 2, 2, 1, 1, 2, 2, 3, 2, 4, 13, 6, 1
+        ])
+    }
+}
