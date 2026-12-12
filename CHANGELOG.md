@@ -7,6 +7,11 @@ the top heading until it ships.
 
 ### Fixed
 
+- **Kokoro English speech** now includes decimals and currency amounts such
+  as `7.5`, `$45.99` and `£8.50`, and reads `2024` as “twenty twenty-four”.
+  MisakiSwift `1.0.5-static.2` also uses nearby words to distinguish “I read
+  it yesterday” from “I will read it”.
+
 - **MossFormer2 SE 48K** now keeps the end of long recordings in the standalone
   and batch pipelines. A 22 s input used to end in 24,000 zeros. The last
   4 s window now ends at the last input sample and keeps its right edge.

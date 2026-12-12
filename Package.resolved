@@ -1,5 +1,5 @@
 {
-  "originHash" : "18799b16b81743e4a40ed83bac700ef78a7eee0e61516687964914e586d6a98d",
+  "originHash" : "af401726200e9925683cf89cebfb78e0ff7a0d4e5ddf5484213dd26e47943cd8",
   "pins" : [
     {
       "identity" : "fluidaudio",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/starkdmi/MisakiSwift",
       "state" : {
-        "revision" : "1ecaf9a6057ed8bdd69e5a37cdcc0b5cb30eb901",
-        "version" : "1.0.5-static.1"
+        "revision" : "c7a6bb14fa046376435f8a9f058aa07145eb70d7",
+        "version" : "1.0.5-static.2"
       }
     },
     {

@@ -150,47 +150,19 @@ let package = Package(
         // no signal. Bump deliberately, with the integration tests run.
         .package(url: "https://github.com/starkdmi/VoiceIsolatorMLX", exact: "0.1.0"),
 
-        // G2P for Kokoro TTS. A fork of mlalma/MisakiSwift whose only change is the
-        // manifest - the Swift source at this revision is byte-identical to upstream
-        // 1.0.5, and its 18 MB of pronunciation dictionaries and BART weights stay
-        // out of this repository.
+        // Kokoro's English G2P. The fork fixes decimals, currency, years
+        // and the pronunciation of "read" in context. Its dictionaries and
+        // BART weights stay in the dependency.
         //
-        // Two problems with upstream's manifest, both fixed on the fork:
+        // The fork also lets SwiftPM choose the linkage. Upstream forces a
+        // dynamic library with its own copies of MLX classes. Linking those
+        // twice crashed XCTest and left the CLI unable to load MLX.framework.
         //
-        //   type: .dynamic. MisakiSwift links MLX, MLXNN, MLXUtilsLibrary and
-        //   ZIPFoundation, so a dylib carries its own copies of their Objective-C
-        //   classes. Anything that also links MLX - which is every reason to use a
-        //   Kokoro G2P library - then loads two sets of the same classes. The runtime
-        //   warns that this "may cause spurious casting failures and mysterious
-        //   crashes", and here it did: a segfault partway through the XCTest process,
-        //   and a CLI that linked but could not launch because MLX.framework was not
-        //   on its rpath. Both are fixed on the fork - see the note on AudioToolCLI
-        //   below, which no longer excludes AudioToolTTS for that reason. Verified:
-        //   with the fork, 8+ duplicate-class warnings and the signal 11 both go to
-        //   zero and AudioToolMLXIntegrationTests completes.
-        //
-        //   swift-tools-version 6.2. This was the second reason for the fork, back
-        //   when the floor here was thought to be 6.0. It is no longer a reason for
-        //   anything: MLXUtilsLibrary declares 6.2 in every tag and MisakiSwift
-        //   depends on it, so the graph requires 6.2 whichever manifest is used,
-        //   and this package now says so at the top. The dylib problem above is
-        //   what keeps the fork alive.
-        //
-        // Pinned off 1.0.5 rather than 1.0.6 because 1.0.6 requires mlx-swift exactly
-        // 0.30.2, which would hold the whole graph to that one release.
-        //
-        // `exact:` on a tag rather than `revision:` because a package that carries a
-        // revision requirement cannot be depended on by version at all - SwiftPM
-        // rejects the graph with "required using a stable-version but depends on an
-        // unstable-version package". The tag names the same commit the revision pin
-        // used, 1ecaf9a6057ed8bdd69e5a37cdcc0b5cb30eb901; the prerelease suffix keeps
-        // it distinct from upstream's own 1.0.5.
-        //
-        // Send the same one-line change upstream and this becomes a version range
-        // again: github.com/mlalma/MisakiSwift, remove `type: .dynamic`.
+        // The fork is based on 1.0.5 because upstream 1.0.6 requires exactly
+        // mlx-swift 0.30.2. Pin a tag so consumers can resolve us by version.
         .package(
             url: "https://github.com/starkdmi/MisakiSwift",
-            exact: "1.0.5-static.1"
+            exact: "1.0.5-static.2"
         ),
         // `exact:` because 0.0.7 removed `BenchmarkTimer`, which KokoroSwift calls.
         // With `from: "0.0.6"` a fresh resolve picked 0.0.7 and the Kokoro, TTS and
