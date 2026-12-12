@@ -420,15 +420,11 @@ the top heading until it ships.
   8 kHz. One pass is 0.4 dB ahead in the eighth, whose last chunk is one second
   of input in front of three of padding.
 
-  Against ClearerVoice-Studio's own output, from PyTorch with the same
-  checkpoint and Kaldi's dither off on both sides so that a run repeats, one
-  pass is what agrees. On clean speech of 6 s and on speech mixed with the
-  soundtrack at 0 dB, 6, 10 and 20 s long, it is 48.1 to 57.5 dB from the
-  reference where chunks from 4 s are 9.1 to 13.7 dB from it. On the soundtrack
-  alone one pass is 3.5 to 5.3 dB away and chunks -2.9 to 1.5 dB. What is left
-  in one pass is the filterbank's: SwiftAudio 1.6.0 pre-emphasizes the first
-  sample of each frame differently from Kaldi, and with that corrected the same
-  comparison gives 107.5 to 116.3 dB on all three.
+  SwiftAudio 1.6.1 applies Kaldi's pre-emphasis to the first sample of every
+  filterbank frame. With the same checkpoint and dither disabled on both sides,
+  one pass measures 107.5 to 116.3 dB SNR against ClearerVoice-Studio on clean
+  speech, a soundtrack and speech mixed with that soundtrack. This comparison
+  excludes the edges where the port completes the overlap as described above.
 
 - **Resampling is band-limited by default.** `ResamplingQuality` gains
   `.kaiserBest`, resampy's `kaiser_best` design in SwiftAudio's polyphase
@@ -500,17 +496,19 @@ the top heading until it ships.
   `resampled(to:quality: .auto)`. That also takes a defect of SwiftAudio 1.5.0's
   downsampling out of this path: its converter was handed the file again when it
   asked for look-ahead past the end, so the opening of a file leaked into its
-  last samples. The frame count is now this package's, rounded to nearest, where
-  the loader rounded up going down and truncated going up.
+  last samples.
 
   `AudioLoaderParityTests`, which held `.auto` to the loader's output, is
   removed with the reason for it. `audio-tool`, `audio-tool-bench` and the
   vendored MossFormer2 SE pipeline read files through the loader's own
   resampler, which the SwiftAudio requirement below changes in the same way.
 
-- **SwiftAudio 1.6.0 is required**, up from 1.5.0, still as an exact version.
-  It adds the resamplers the two entries after this one use, and it changes
-  what its file loader returns, which reaches this package in two ways.
+- **SwiftAudio 1.6.1 is required**, up from 1.5.0, still as an exact version.
+  `AudioBuffer.resampled(to:)` and `AudioEngine.loadAudio` now round fractional
+  output frame counts up. For example, 48,001 frames at 48 kHz become 16,001
+  frames at 16 kHz, one more than before. Inverse STFT now computes normalization
+  from the current window and releases it after each call, so processing clips
+  of different lengths no longer retains a buffer per length.
 
   A file with more than one channel is now mixed down to the mean of its
   channels. 1.5.0 returned the first channel and dropped the rest, so
