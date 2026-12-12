@@ -44,7 +44,8 @@ enum PhonemeChunker {
   /// processor's count starts.
   static func lines(of text: String) -> [Substring] {
     let blank = CharacterSet.whitespacesAndNewlines
-    return text.split(whereSeparator: \.isNewline).compactMap { line in
+    // KPipeline splits on \n+. Swift treats CRLF as one Character.
+    return text.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }).compactMap { line in
       let scalars = line.unicodeScalars
       guard let first = scalars.firstIndex(where: { !blank.contains($0) }),
             let last = scalars.lastIndex(where: { !blank.contains($0) })

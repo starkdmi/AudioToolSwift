@@ -213,8 +213,13 @@ class MLXSTFT: Module {
 
       let magnitude = MLX.abs(stft)
 
-      // Replaces np.angle()
-      let phase = MLX.atan2(stft.imaginaryPart(), stft.realPart())
+      // The decoder consumes phase as a feature. DC and (for even FFTs)
+      // Nyquist are real. A tiny negative imaginary residual there turns
+      // PyTorch's +pi into -pi, a full turn in the feature channel.
+      let bins = MLXArray(0 ..< stft.dim(0)).expandedDimensions(axis: 1)
+      let interior = (bins .> 0) .&& (bins * 2 .< filterLength)
+      let imaginary = MLX.where(interior, stft.imaginaryPart(), MLXArray(Float.zero))
+      let phase = MLX.atan2(imaginary, stft.realPart())
 
       magnitudes.append(magnitude)
       phases.append(phase)

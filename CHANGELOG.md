@@ -5,8 +5,18 @@ the top heading until it ships.
 
 ## 0.2.2 — unreleased
 
+### Fixed
+
+- Kokoro now gives the decoder the same phase convention as PyTorch at
+  DC and Nyquist. Rounding in the FFT could previously shift a phase
+  feature by almost a full turn.
+- Kokoro splits text on line feeds, including CRLF. A bare carriage return
+  or Unicode line separator no longer starts another synthesis pass.
+
 ### Changed
 
+- The model-backed CI job now requires the Kokoro duration parity test
+  with the pinned checkpoint and `af_heart` voice.
 - MossFormer2 SE now uses ClearerVoice-Studio's non-centred STFT, predicted
   mask and inverse transform through both edges. Version 0.2.1 added frames
   and suppressed low frequencies there. Its matched-edge measurements used

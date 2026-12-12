@@ -6,15 +6,26 @@
 //
 
 import XCTest
+import AudioToolCore
 @testable import KokoroSwift
 @preconcurrency import MLX
 
 final class KokoroDurationParityTests: IntegrationTestCase {
-    func testEncoderAndRoundedDurationsAgainstPyTorch() throws {
-        guard let directory = ProcessInfo.processInfo.environment["AUDIOTOOL_KOKORO_WEIGHTS"] else {
+    private func weightsDirectory() async throws -> URL {
+        let environment = ProcessInfo.processInfo.environment
+        if let directory = environment["AUDIOTOOL_KOKORO_WEIGHTS"] {
+            return URL(fileURLWithPath: directory)
+        }
+        guard environment["AUDIOTOOL_DOWNLOAD_KOKORO"] == "1" else {
             throw XCTSkip("Set AUDIOTOOL_KOKORO_WEIGHTS to the Kokoro MLX model directory")
         }
-        let root = URL(fileURLWithPath: directory)
+        return try await ModelDownloader.shared.downloadAndGetPath(
+            repo: ModelRepository.kokoroBF16,
+            matching: ["kokoro-v1_0.safetensors", "voices/af_heart.safetensors"])
+    }
+
+    func testEncoderAndRoundedDurationsAgainstPyTorch() async throws {
+        let root = try await weightsDirectory()
         let model = try KokoroTTS(modelPath: root.appendingPathComponent("kokoro-v1_0.safetensors"), g2p: .misaki)
         let voices = try MLX.loadArrays(url: root.appendingPathComponent("voices/af_heart.safetensors"))
         let voice = try XCTUnwrap(voices["voice"] ?? voices.values.first)

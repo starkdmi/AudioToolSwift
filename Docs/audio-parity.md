@@ -105,6 +105,39 @@ reference directory. The optional FP16 report needs the second weights path.
 
 ## Kokoro and Misaki
 
+### Decoder phase
+
+Kokoro feeds both magnitude and phase to its generator. The DC and
+Nyquist bins of the 20-point real FFT should have zero imaginary part.
+A negative rounding residual can give a phase near −π where PyTorch
+returns +π. The decoder sees a difference of nearly 2π. Swift now supplies
+positive zero for those imaginary components before taking the angle.
+[KokoroPhaseTests](../Tests/AudioToolMLXIntegrationTests/KokoroPhaseTests.swift)
+checks the actual phase values, including a complex bin and an odd-length
+FFT where the highest bin must keep its imaginary part.
+
+In a local replay of five utterances, median generator waveform SNR against
+unmodified Kokoro 0.9.4 rose from 24.19 to 73.46 dB. Both implementations
+received the same generator input, style vector and harmonic source captured
+from PyTorch with `af_heart` and seed 42. For “Yes.”, 1,624 of 6,481 Nyquist
+phases differed by more than three radians before the fix and zero after.
+These figures isolate the generator. They exclude pronunciation, predicted
+pitch and the random excitation generated separately in normal synthesis.
+
+### Text and duration
+
+The default line split follows Kokoro's `\n+` pattern. CRLF contains a line
+feed, while a bare carriage return and Unicode line separators stay within
+the same pass.
+
+MisakiSwift `1.0.5-static.2` treats a single fractional digit as tenths of
+the currency unit. It reads `$1.5` as “one dollar and fifty cents”. Python
+misaki 0.9.4 reads “one dollar and five cents”. Swift preserves the amount.
+There are also known tense differences. In the independent evaluation,
+Swift used present-tense “read” in “She opened the letter slowly and read
+it twice” and “They read the papers every Sunday.” The Python tagger
+selected the past tense in both cases.
+
 On 30 texts in both US and UK English, MisakiSwift `1.0.5-static.2` matched
 Python misaki 0.9.4 on 29 phoneme strings per dialect. In “We have read that
 story before” Python stressed “that” and Swift left it unstressed. Both read
@@ -112,7 +145,7 @@ the verb in the past tense. The texts included prices, years and decimals.
 This is a new evaluation set and cannot establish a before-and-after score
 on the earlier corpus.
 
-For the acoustic comparison, both implementations used the Swift phonemes,
+For the 0.2.1 acoustic comparison, both implementations used the Swift phonemes,
 the same token IDs, `af_heart` at the row for that token count and speed 1.
 Across 60 utterances, the largest absolute duration encoder error against
 kokoro 0.9.4 was 0.0000657. All 3,727 rounded durations and all 60 audio
@@ -125,4 +158,7 @@ holds phonemes fixed and checks a different encoder channel at each token,
 then every rounded duration. Reference values come from
 `predictor.text_encoder` and `forward_with_tokens` in kokoro 0.9.4 with
 the original Kokoro-82M v1.0 weights. One predicted duration in this fixture
-is within 0.0005 of a half frame.
+is within 0.0005 of a half frame. The model-backed CI job sets
+`AUDIOTOOL_DOWNLOAD_KOKORO=1` to fetch the pinned model and `af_heart` voice
+and requires this test to pass. For a local run, set `RUN_INTEGRATION_TESTS=1`
+and `AUDIOTOOL_KOKORO_WEIGHTS` to the MLX checkpoint directory.

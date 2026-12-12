@@ -320,6 +320,16 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
         XCTAssertEqual(PhonemeChunker.lines(of: " \n\t\n"), [])
     }
 
+    func testOnlyLineFeedsStartAnotherPass() {
+        for separator in ["\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}"] {
+            let phrase = "One.\(separator)Two."
+            let text = "  \(phrase)\r\n\nThree."
+            let lines = PhonemeChunker.lines(of: text)
+            XCTAssertEqual(lines.map(String.init), [phrase, "Three."])
+            XCTAssertEqual(lines.last?.startIndex, text.range(of: "Three.")?.lowerBound)
+        }
+    }
+
     /// A line comes without the whitespace around it, which a G2P processor trims
     /// before it counts, and it is still a part of the text.
     func testLineKeepsItsPlaceInTheText() {

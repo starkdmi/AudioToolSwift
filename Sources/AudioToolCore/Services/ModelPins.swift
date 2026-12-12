@@ -230,6 +230,7 @@ public enum ModelPins {
             revision: "a71e4d38b236d968966a2002c4c895dbd12b1c3c",
             fileHashes: [
                 "kokoro-v1_0.safetensors": "4e9ecdf03b8b6cf906070390237feda473dc13327cb8d56a43deaa374c02acd8",
+                "voices/af_heart.safetensors": "2c1c733b0e6576c810e268d3e440c21dea4e0f0131a3ba4cfc98d7fe6136d094",
             ]
         ),
         // The quantized Kokoro repositories. `TTSProviders.kokoro(precision:)` derives

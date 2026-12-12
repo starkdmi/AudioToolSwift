@@ -259,8 +259,8 @@ jobs:
           key: swiftpm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
-      # ~920 MB cold: Parakeet, Sortformer, the diarization models FluidAudio
-      # fetches itself, the FP32 SE checkpoint and the FRCRN smoke test. The
+      # ~1.25 GB cold: Parakeet, Sortformer, the diarization models FluidAudio
+      # fetches itself, Kokoro, the FP32 SE checkpoint and the FRCRN smoke test. The
       # key changes when the pinned repositories or revisions do, which is exactly
       # when the cache should be discarded.
       - name: Cache model weights
@@ -362,6 +362,19 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Kokoro duration parity
+        env:
+          RUN_INTEGRATION_TESTS: "1"
+          AUDIOTOOL_DOWNLOAD_KOKORO: "1"
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/kokoro-tests.log"
+          swift test --filter KokoroDurationParityTests 2>&1 | tee "$log"
+          grep -Eq 'Test Case .*testEncoderAndRoundedDurationsAgainstPyTorch.* passed' "$log" || {
+            echo "::error::Kokoro duration parity did not run to completion"
+            exit 1
+          }
 
       # 84 tests: VAD, transcription including the chunk-boundary regression,
       # diarization, Sortformer, streaming and the SE pipelines. Two skip for want
