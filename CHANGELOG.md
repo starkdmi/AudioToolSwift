@@ -334,6 +334,14 @@ the top heading until it ships.
   same distance from PyTorch. Checkpoints and API are unchanged; synthesized
   audio changes slightly.
 
+- **Kokoro's vocoder padded its last layer with a zero.** The reference
+  lengthens the last upsampled layer by one frame with
+  `ReflectionPad1d((1, 0))`, which puts the second frame in front of the first.
+  The port's layer of that name put a zero there. It now reflects, on either
+  side and by any amount a reflection allows. On ten sentences the audio moves
+  by 59 to 63 dB below the signal, and its log-mel distance to PyTorch's stays
+  at 0.61 dB.
+
 ### Changed
 
 - **MossFormer2 SE 48K enhances up to 20 s in one pass.** ClearerVoice-Studio
