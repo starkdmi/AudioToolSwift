@@ -39,7 +39,7 @@ samples silent. There are two distinct comparisons for these lengths.
 For other lengths the two policies coincide. For lower peak memory on iOS,
 `maxDirectDuration: 4` forces earlier chunking. That changes model context
 for recordings between 4 and 20 s and falls outside the parity comparison.
-The FP32 provider budgets 3.31 GB at 20 s and 1.15 GB at 4 s. These are
+The FP32 provider budgets 3.55 GB at 20 s and 1.15 GB at 4 s. These are
 residency estimates. Actual usage varies by machine.
 
 ### Padded frames
@@ -60,6 +60,18 @@ but failed the frame check (`0.01437`). With CPU filterbanks the frame
 error fell to `7.63e-6` and the peak FP32 waveform error was `3.145e-6`.
 With FP16 weights the waveform error reached `4.469e-3`. This synthetic
 case exercises the leak independently of the recording on the other machine.
+
+### Independent verification of `97b72d1`
+
+All 95 FP32 comparisons against unmodified ClearerVoice passed the
+`1e-5` whole-waveform limit. The maximum was `2.35e-6`, including
+`1.9e-6` on the previously failing 30 s recording. Fourteen additional
+comparisons, including loud noise, peaked at `6.83e-6`. The repository
+suite passed all 60 checks on that recording without skips.
+
+Throughput with CPU filterbanks fell from 54.8× to 46× real time at
+4 s and from 41.3× to 32.6× at 120 s compared with `a59f042`. One of
+three runs at 20 s peaked at 3.41 GB, exceeding the old 3.31 GB estimate.
 
 ### Local measurements
 

@@ -93,16 +93,9 @@ public actor MossFormer2SE48KProvider: SpeechEnhancer {
     /// pass is 0.4 dB ahead in the eighth: 10 s with the soundtrack at 0 dB, whose
     /// last chunk is one second of input in front of three of padding.
     ///
-    /// What one pass costs is memory, which grows with the input where a chunk's
-    /// does not, and what it gains is speed. On an M1 Pro with the fp32 checkpoint,
-    /// measured before moving the filterbank to CPU, these were the throughput
-    /// and peak process footprint.
-    ///
-    /// | Input | In chunks      | In one pass    |
-    /// | ----: | -------------- | -------------- |
-    /// |   4 s | 31x, 0.75 GB   | 31x, 0.77 GB   |
-    /// |  10 s | 19x, 0.75 GB   | 35x, 1.44 GB   |
-    /// |  20 s | 21x, 0.74 GB   | 45x, 2.48 GB   |
+    /// Memory grows with the length of a direct pass. With CPU filterbanks,
+    /// independent FP32 testing saw a peak of 3.41 GB at 20 s. Throughput
+    /// was 46× real time at 4 s and 32.6× at 120 s with the default limit.
     ///
     /// Pass 4 to keep the memory of a chunk at every length. A value above the
     /// reference's 20 s is taken as 20, because past that the model's own pipeline
@@ -340,7 +333,7 @@ extension MossFormer2SE48KProvider: ManagedModel {
     /// billing for it.
     ///
     /// Budget for the longest direct pass. A 20 s FP32 pass has reached
-    /// 3.2 GB, so allow 135 MB per second beyond a 4 s chunk (3.31 GB at
+    /// 3.41 GB, so allow 150 MB per second beyond a 4 s chunk (3.55 GB at
     /// 20 s). Charge the same growth to every precision.
     public nonisolated var estimatedMemoryBytes: Int {
         let chunked = precision == .fp32 ? 1_150_000_000 : 1_000_000_000
@@ -349,7 +342,7 @@ extension MossFormer2SE48KProvider: ManagedModel {
     }
 
     /// What a second of input adds to the footprint of one pass.
-    private static let onePassBytesPerSecond = 135_000_000
+    private static let onePassBytesPerSecond = 150_000_000
     
     /// Check if the model is currently loaded
     public func checkIfLoaded() async -> Bool { pipeline != nil }
