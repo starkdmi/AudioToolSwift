@@ -247,6 +247,17 @@ the top heading until it ships.
   0.25 s of zeros and now end in audio, and 0.5 s through FRCRN is no longer
   silence. Every other length gets the chunks it got before.
 
+- **MossFormer2 SE closed its transformer blocks with a LayerNorm epsilon of
+  1e-8.** ClearerVoice-Studio declares that layer as
+  `nn.LayerNorm(d_model, eps=1e-6)` in both `MossFormerM` and `MossFormerM2`,
+  and the port now has the same. The epsilon is added to a frame's variance
+  across channels, which in practice is far larger than either value: with the
+  same input and the same dither the output moves by 143 dB below the signal,
+  on a noisy clip and on clean speech alike. The value was read from the
+  reference's source. Against the reference's own output, from PyTorch with the
+  same checkpoint and no dither on either side, the port is as far with one
+  epsilon as with the other, to 0.01 dB, on ten inputs of 4 to 20 s.
+
 ### Changed
 
 - **Resampling is band-limited by default.** `ResamplingQuality` gains
