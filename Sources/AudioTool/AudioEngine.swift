@@ -230,9 +230,9 @@ public actor AudioEngine {
         }
         
         // The loader decodes and nothing more. Its own resampling is left out so that
-        // there is one resampler here and not two to keep in step. From SwiftAudio
-        // 1.6.0 the loader's default is the same filter as `.auto`, but it rounds the
-        // frame count up where `resampled(to:)` rounds to nearest.
+        // there is one resampler here and not two to keep in step. The loader's
+        // default is the same filter as `.auto`, and from SwiftAudio 1.6.1 it counts
+        // frames as `resampled(to:)` does.
         let loader = AudioLoader(config: AudioLoader.Configuration(
             targetSampleRate: 48000,  // Ignored when resamplingMethod is .none
             maxDuration: 3600.0,  // 1 hour max

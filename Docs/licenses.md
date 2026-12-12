@@ -252,7 +252,7 @@ verified from the corresponding resolved checkout:
 | `mlx-swift` | 0.29.1 | MIT |
 | `mlx-swift-lm` | 2.29.3 | MIT |
 | `swift-transformers` | 1.1.9 | Apache-2.0 |
-| `SwiftAudio` | 1.6.0 | Apache-2.0 |
+| `SwiftAudio` | 1.6.1 | Apache-2.0 |
 | `VoiceIsolatorMLX` | 0.1.0 | Apache-2.0 |
 | `MisakiSwift` fork | 1.0.5-static.1 (`1ecaf9a6057ed8bdd69e5a37cdcc0b5cb30eb901`) | Apache-2.0 |
 | `MLXUtilsLibrary` | 0.0.6 | Apache-2.0 |

@@ -98,7 +98,7 @@ final class ResamplingPreferenceTests: XCTestCase {
     }
 
     /// `.soxrHQSpecification` is SwiftAudio's design of that name in the polyphase
-    /// engine, cut to this package's frame count, in both directions.
+    /// engine, frame for frame, in both directions.
     func testSoxrHQSpecificationIsSwiftAudiosDesign() throws {
         let samples = (0..<4801).map { index -> Float in
             let t = Float(index) / 48000
@@ -108,14 +108,13 @@ final class ResamplingPreferenceTests: XCTestCase {
 
         let down = try input.resampled(to: 16000, quality: .soxrHQSpecification)
         let engineDown = resamplePolyphase(samples, fromRate: 48000, toRate: 16000, design: .soxrHQSpecification)
-        XCTAssertEqual(down.frameCount, 1600)
-        XCTAssertEqual(engineDown.count, 1601)
-        XCTAssertEqual(down.samples, Array(engineDown.prefix(1600)))
+        XCTAssertEqual(down.frameCount, 1601)
+        XCTAssertEqual(down.samples, engineDown)
 
         let up = try down.resampled(to: 44100, quality: .soxrHQSpecification)
         let engineUp = resamplePolyphase(down.samples, fromRate: 16000, toRate: 44100, design: .soxrHQSpecification)
-        XCTAssertEqual(up.frameCount, 4410)
-        XCTAssertEqual(up.samples, Array(engineUp.prefix(4410)))
+        XCTAssertEqual(up.frameCount, 4413)
+        XCTAssertEqual(up.samples, engineUp)
 
         XCTAssertNotEqual(down.samples, try input.resampled(to: 16000, quality: .kaiserBest).samples)
     }

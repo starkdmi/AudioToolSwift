@@ -127,14 +127,12 @@ private func resampleChannel(
     }
 }
 
-/// SwiftAudio's polyphase resampler with the given design, sized like every other
-/// conversion here.
+/// SwiftAudio's polyphase resampler with the given design.
 ///
-/// The engine returns one frame for every output instant inside the input,
-/// `ceil(count * toRate / fromRate)`. This package sizes a conversion by
-/// `expectedOutputFrames`, which rounds to nearest, so when the two differ the engine
-/// has one frame more and it is dropped: the last one, less than half a period from
-/// the end of the input.
+/// The engine returns one frame for every output instant inside the input, which is
+/// the count `expectedOutputFrames` gives and every other conversion here is sized
+/// by. The length is still checked against `expectedLength`, so that a channel can
+/// never come back shorter than the frames it is interleaved into.
 private func resampleBandLimited(
     _ samples: [Float],
     fromRate: Int,

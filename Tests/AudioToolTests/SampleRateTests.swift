@@ -203,14 +203,17 @@ struct InterleavedResamplingTests {
         }
     }
 
-    @Test("Every quality returns the exact mathematical frame count")
+    /// 48,001 frames at 48 kHz are 16,000 and a third at 16 kHz: 16,001 output
+    /// instants fall inside the input, and that is the count, as it is in SwiftAudio
+    /// and in scipy, librosa and torchaudio.
+    @Test("Every quality returns one frame for each output instant inside the input")
     func exactFrameCount() throws {
         let input = AudioBuffer(
             samples: [Float](repeating: 0.25, count: 48_001),
             sampleRate: 48000,
             channels: 1
         )
-        let expected = Int((Double(input.frameCount) * 16000 / 48000).rounded())
+        let expected = 16_001
 
         for quality in [ResamplingQuality.fast, .balanced, .high, .kaiserBest, .soxrHQSpecification, .auto] {
             let output = try input.resampled(to: 16000, quality: quality)

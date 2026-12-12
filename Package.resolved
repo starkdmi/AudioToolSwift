@@ -1,5 +1,5 @@
 {
-  "originHash" : "72bed72153c7d7ff340fd87edc58d56112ba59226d0017d52afc4da73361f829",
+  "originHash" : "18799b16b81743e4a40ed83bac700ef78a7eee0e61516687964914e586d6a98d",
   "pins" : [
     {
       "identity" : "fluidaudio",
@@ -105,8 +105,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/starkdmi/SwiftAudio",
       "state" : {
-        "revision" : "8a38efa59361a2cde6025777ef22ddcbbf84c69a",
-        "version" : "1.6.0"
+        "revision" : "e934a2f8a5e25dc6a1a8b0a1296419b442c50b25",
+        "version" : "1.6.1"
       }
     },
     {

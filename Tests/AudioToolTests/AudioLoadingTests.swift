@@ -130,7 +130,9 @@ struct AudioLoadingTests {
             #expect(native.samples == samples)
             #expect(atRate.sampleRate == to)
             #expect(atRate.channels == 1)
-            #expect(atRate.frameCount == Int((Double(count) * Double(to) / Double(from)).rounded()))
+            // One frame for every output instant inside the file.
+            let expectedFrames = (count * to + from - 1) / from
+            #expect(atRate.frameCount == expectedFrames)
             #expect(atRate.samples == (try native.resampled(to: to, quality: .auto)).samples)
         }
     }
