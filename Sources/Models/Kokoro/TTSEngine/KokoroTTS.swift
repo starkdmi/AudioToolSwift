@@ -25,7 +25,8 @@ import MLXUtilsLibrary
 public final class KokoroTTS {
   /// Errors from the TTS side
   public enum KokoroTTSError: Error {
-    /// Thrown when input text exceeds maximum token count
+    /// Thrown when a line of the input has more phonemes than the model reads in
+    /// one pass and there are no tokens to cut it by
     case tooManyTokens
   }
   
@@ -224,13 +225,21 @@ public final class KokoroTTS {
   /// 3. Predicts duration and prosody
   /// 4. Generates audio waveform
   ///
+  /// The model reads at most 510 phonemes in one pass. A text is spoken line by
+  /// line, and a line with more phonemes than that in pieces, cut where the
+  /// reference pipeline cuts it: see `PhonemeChunker`. The pieces come back as one
+  /// stretch of audio, in order and with nothing put between them. The timestamps
+  /// of the tokens count from its start, and their ranges are ranges of `text`.
+  ///
   /// - Parameters:
   ///   - voice: Voice embedding array (contains speaker characteristics)
   ///   - language: Target language for pronunciation
   ///   - text: Input text to synthesize
   ///   - speed: Speech speed multiplier (1.0 = normal, >1.0 = faster, <1.0 = slower)
-  /// - Returns: Array of audio samples as Float values
-  /// - Throws: `KokoroTTSError.tooManyTokens` if text is too long,
+  /// - Returns: The audio samples, and the tokens of the text if the G2P processor
+  ///   returns them, each with the time it is spoken at
+  /// - Throws: `KokoroTTSError.tooManyTokens` if a line is too long and the G2P
+  ///           processor returned no tokens to cut it by,
   ///           or `G2PProcessorError` if G2P processing fails
   public func generateAudio(voice: MLXArray, language: Language, text: String, speed: Float = 1.0) throws -> ([Float], [MToken]?) {
     // Update language if it has changed
@@ -240,9 +249,58 @@ public final class KokoroTTS {
     BenchmarkTimer.reset()
     BenchmarkTimer.startTimer(Constants.bm_TTS)
 
-    // Step 1: Convert text to phonemes
-    let (phonemizedText, tokenArray) = try phonemizeText(text)
-    
+    var samples: [Float] = []
+    var tokens: [MToken]?
+
+    for line in PhonemeChunker.lines(of: text) {
+      // Step 1: Convert text to phonemes
+      let lineText = String(line)
+      let (phonemizedText, lineTokens) = try phonemizeText(lineText)
+
+      guard let lineTokens else {
+        // No tokens to cut the line by: all of it in one pass, if it fits.
+        samples += try synthesize(phonemes: phonemizedText, tokens: nil, voice: voice, speed: speed)
+        continue
+      }
+      // Counted from the start of the line; given back as ranges of the text.
+      PhonemeChunker.moveRanges(of: lineTokens, in: lineText, to: line.startIndex, of: text)
+
+      for chunk in PhonemeChunker.chunks(of: lineTokens) {
+        if !chunk.phonemes.isEmpty {
+          let start = Double(samples.count) / Double(Constants.samplingRate)
+          samples += try synthesize(
+            phonemes: PhonemeChunker.truncated(chunk.phonemes),
+            tokens: chunk.tokens,
+            voice: voice,
+            speed: speed
+          )
+          // Predicted from the start of the chunk; counted from the start of the audio.
+          if start > 0 {
+            for token in chunk.tokens {
+              if let time = token.start_ts { token.start_ts = time + start }
+              if let time = token.end_ts { token.end_ts = time + start }
+            }
+          }
+        }
+        tokens = (tokens ?? []) + chunk.tokens
+      }
+    }
+
+    // Stop performance timing
+    BenchmarkTimer.stopTimer(Constants.bm_TTS)
+
+    return (samples, tokens)
+  }
+
+  /// One pass of the model: the audio for at most 510 phonemes.
+  ///
+  /// - Parameters:
+  ///   - phonemes: What to speak, as phonemes
+  ///   - tokens: The tokens those phonemes came from, to be given their timestamps
+  ///   - voice: Voice embedding array
+  ///   - speed: Speech speed multiplier
+  /// - Throws: `KokoroTTSError.tooManyTokens` if there are more phonemes than that
+  private func synthesize(phonemes phonemizedText: String, tokens tokenArray: [MToken]?, voice: MLXArray, speed: Float) throws -> [Float] {
     // Step 2: Tokenize and prepare input
     let (paddedInputIds, attentionMask, inputLengths, textMask, inputIds) = try prepareInputTensors(phonemizedText)
     
@@ -287,10 +345,7 @@ public final class KokoroTTS {
     if let tokenArray {
       TimestampPredictor.preditTimestamps(tokens: tokenArray, predictionDuration: predictedDurations)
     }
-    
-    // Stop performance timing
-    BenchmarkTimer.stopTimer(Constants.bm_TTS)
-    
+
     // Extract result before clearing cache
     let result = audio[0].asArray(Float.self)
 
@@ -306,7 +361,7 @@ public final class KokoroTTS {
       GPU.clearCache()
     }
 
-    return (result, tokenArray)
+    return result
   }
   
   /// Updates the G2P language if it differs from the current language.

@@ -360,6 +360,36 @@ the top heading until it ships.
   the first sample of the pitch, and the frame average reads samples 149 and
   150 of each frame.
 
+- **Kokoro refused a text of more than 510 phonemes.** The model reads 510
+  phonemes in one pass, some 27 s of speech, and `generateAudio` threw
+  `tooManyTokens` past that. The reference pipeline speaks a text line by line,
+  and a line that is too long it ends early: after the last sentence end that
+  leaves what follows short enough, or failing that after the last colon or
+  semicolon, or the last comma or dash. The port now cuts by the same rules and
+  returns the pieces as one stretch of audio, in order, with nothing put
+  between them and the tokens' timestamps counted from its start. A token's
+  `tokenRange` is its range in the text that was given, in whatever line it
+  is; the G2P processor counts it from the start of the line it was handed.
+
+  The cutting is held to `KPipeline.en_tokenize` of `kokoro` 0.9.4 on six
+  generated streams of up to 900 tokens, and makes the same chunks of every
+  one. On a text of four paragraphs and 3,416 characters the reference
+  pipeline and the port both make eight pieces, which end on the same words.
+  Six have the same phonemes, and in the other two the phonemizers differ on a
+  word. PyTorch, given the port's phonemes, returns audio of the same length
+  for every piece: 188.7 s in all. Ten single sentences come out the same
+  sample for sample as before.
+
+  Three things follow the reference that did not. A line break starts a new
+  piece at any length, where a short text of several lines used to be one.
+  Whitespace between two words is one space to the model however much there
+  was, and none at either end, where every space used to be a token. An empty
+  text returns no audio. A piece is spoken in one pass as before, so the
+  memory a long text needs is that of its longest piece: 3.9 GB here for
+  pieces of 500 phonemes, where one such piece alone takes 3.6 to 3.8 GB. A
+  text whose G2P processor returns no tokens to cut by is not cut, and still
+  throws.
+
 ### Changed
 
 - **MossFormer2 SE 48K enhances up to 20 s in one pass.** ClearerVoice-Studio
