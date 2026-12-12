@@ -21,6 +21,7 @@ actor MockManagedModel: ManagedModel {
     private(set) var loadFinished: Bool = false
     private(set) var unloadFinished: Bool = true
     private let loadDelay: Duration
+    private let loadGate: AsyncStream<Void>?
     private let unloadDelay: Duration
     private let failLoading: Bool
     private let ignoresLoadCancellation: Bool
@@ -29,6 +30,7 @@ actor MockManagedModel: ManagedModel {
         modelId: String,
         memoryBytes: Int,
         loadDelay: Duration = .zero,
+        loadGate: AsyncStream<Void>? = nil,
         unloadDelay: Duration = .zero,
         failLoading: Bool = false,
         ignoresLoadCancellation: Bool = false
@@ -36,6 +38,7 @@ actor MockManagedModel: ManagedModel {
         self.modelId = modelId
         self.estimatedMemoryBytes = memoryBytes
         self.loadDelay = loadDelay
+        self.loadGate = loadGate
         self.unloadDelay = unloadDelay
         self.failLoading = failLoading
         self.ignoresLoadCancellation = ignoresLoadCancellation
@@ -49,6 +52,11 @@ actor MockManagedModel: ManagedModel {
         loadCallCount += 1
         loadFinished = false
         _isLoaded = true
+        if let loadGate {
+            var iterator = loadGate.makeAsyncIterator()
+            _ = await iterator.next()
+            try Task.checkCancellation()
+        }
         if loadDelay > .zero {
             if ignoresLoadCancellation {
                 let delay = loadDelay
@@ -563,10 +571,14 @@ struct ModelResidencyTests {
     @Test("Canceling one waiter keeps a shared load alive")
     func testCancelOneOfMultiplePendingClaims() async throws {
         let manager = ModelResidency(memoryLimitBytes: 1_000_000_000)
+        // Keep the shared load pending until the cancelled claimant has left,
+        // even when the runner takes a long time to resume the test.
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
         let model = MockManagedModel(
             modelId: "shared_cancellation",
             memoryBytes: 100_000_000,
-            loadDelay: .milliseconds(300)
+            loadGate: gate
         )
 
         let cancelledClaim = Task { try await manager.beginUse(model) }
@@ -581,6 +593,7 @@ struct ModelResidencyTests {
         #expect(await model.getLoadFinished() == false)
         #expect(await manager.pendingWaiterCount(for: model.modelId) == 1)
 
+        release.finish()
         let survivingLease = try await survivingClaim.value
         #expect(await model.getLoadCallCount() == 1)
         #expect(await model.getUnloadCallCount() == 0)

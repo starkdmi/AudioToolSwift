@@ -47,35 +47,37 @@ struct RepositoryCacheAccessTests {
     @Test("Same-repository operations serialize and cancelled waiters are removed")
     func repositoryOperationsAreExclusive() async throws {
         let access = RepositoryCacheAccess()
+        let started = RepositoryTestGate()
         let gate = RepositoryTestGate()
         let events = RepositoryEventLog()
         let repository = "test/shared-repository"
 
         let first = Task {
             try await access.withExclusiveAccess(to: repository) {
-                await events.record("first-start")
+                await started.open()
                 await gate.wait()
                 await events.record("first-end")
             }
         }
 
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while !(await events.contains("first-start")), clock.now < deadline {
-            await Task.yield()
+        await started.wait()
+
+        // Count attempts independently of how long the runner took to schedule
+        // the lock holder. The gate keeps the queue stable until we inspect it.
+        func waitForQueuedOperation() async throws {
+            for _ in 0..<1_000 {
+                if await access.waitingCount(for: repository) == 1 { return }
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            Issue.record("Expected one operation queued behind the repository lock")
         }
-        #expect(await events.contains("first-start"))
 
         let cancelled = Task {
             try await access.withExclusiveAccess(to: repository) {
                 await events.record("cancelled-entered")
             }
         }
-        while await access.waitingCount(for: repository) == 0,
-              clock.now < deadline {
-            await Task.yield()
-        }
-        #expect(await access.waitingCount(for: repository) == 1)
+        try await waitForQueuedOperation()
         cancelled.cancel()
         do {
             try await cancelled.value
@@ -93,6 +95,7 @@ struct RepositoryCacheAccessTests {
                 await events.record("third-start")
             }
         }
+        try await waitForQueuedOperation()
         let unrelated = Task {
             try await access.withExclusiveAccess(to: "test/other-repository") {
                 await events.record("other-start")
