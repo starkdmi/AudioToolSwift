@@ -9,6 +9,7 @@ import XCTest
 import AudioToolCore
 @testable import KokoroSwift
 @preconcurrency import MLX
+@preconcurrency import MLXRandom
 
 final class KokoroDurationParityTests: IntegrationTestCase {
     private func weightsDirectory() async throws -> URL {
@@ -47,6 +48,20 @@ final class KokoroDurationParityTests: IntegrationTestCase {
             XCTAssertGreaterThanOrEqual(start, end)
             end = try XCTUnwrap(token.end_ts)
             XCTAssertGreaterThan(end, start)
+        }
+    }
+
+    func testSilentMarksSoundLikeOrdinarySpacing() async throws {
+        let (model, voice) = try await modelAndVoice()
+        for text in ["Hello\u{2028}(world).", "(Hello)\u{2028}world.", "Meet me\u{2028}@noon.",
+                     "Note\u{2028}*this* now.", "Item\u{2028}#5 here."] {
+            let spaced = text.replacingOccurrences(of: "\u{2028}", with: " ")
+            MLXRandom.seed(42)
+            let (expected, _) = try model.generateAudio(voice: voice, language: .enUS, text: spaced)
+            MLXRandom.seed(42)
+            let (actual, _) = try model.generateAudio(voice: voice, language: .enUS, text: text)
+            XCTAssertFalse(expected.isEmpty)
+            XCTAssertTrue(actual.elementsEqual(expected), text.debugDescription)
         }
     }
 

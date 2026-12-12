@@ -361,6 +361,38 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
         }
     }
 
+    func testInlineSeparatorsAroundSilentMarksKeepWordsApart() throws {
+        let processor = try G2PFactory.createG2PProcessor(engine: .misaki)
+        try processor.setLanguage(.enUS)
+        let cases = [
+            ("Hello\u{2028}(world).", "həlˈO wˈɜɹld."),
+            ("(Hello)\u{2028}world.", "həlˈO wˈɜɹld."),
+            ("Hello\u{85}(world).", "həlˈO wˈɜɹld."),
+            ("Hello\u{2028}[world].", "həlˈO wˈɜɹld."),
+            ("Hello\u{2028}{world}.", "həlˈO wˈɜɹld."),
+            ("Meet me\u{2028}@noon.", "mˈit mˌi nˈun."),
+            ("Note\u{2028}*this* now.", "nˈOt ðɪs nˈW."),
+            ("Note\u{2028}this now.", "nˈOt ðɪs nˈW."),
+            ("Item\u{2028}#5 here.", "ˈITəm fˈIv hˈɪɹ."),
+        ]
+        for (text, expected) in cases {
+            let (phonemes, result) = try processor.process(input: text)
+            XCTAssertEqual(phonemes, expected, text.debugDescription)
+            let tokens = try XCTUnwrap(result)
+            XCTAssertEqual(PhonemeChunker.phonemes(of: tokens), expected, text.debugDescription)
+        }
+    }
+
+    func testInlineSeparatorsBeforeCombiningMarksKeepSourceRanges() throws {
+        let processor = try G2PFactory.createG2PProcessor(engine: .misaki)
+        try processor.setLanguage(.enUS)
+        for text in ["Cafe\u{2028}\u{301} open.", "Cafe\u{2028}\u{FE0F} open.", "Cafe\u{301}\u{2028}open."] {
+            let tokens = try XCTUnwrap(processor.process(input: text).1)
+            XCTAssertEqual(tokens.map { String(text[$0.tokenRange]) }, tokens.map(\.text))
+            XCTAssertEqual(tokens.map(\.text), [text.hasPrefix("Café") ? "Café" : "Cafe", "open", "."])
+        }
+    }
+
     func testOnlyLineFeedsStartAnotherPass() {
         for separator in ["\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{b}", "\u{c}"] {
             let phrase = "One.\(separator)Two."

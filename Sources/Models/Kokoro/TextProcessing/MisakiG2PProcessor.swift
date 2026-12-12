@@ -50,21 +50,32 @@ final class MisakiG2PProcessor : G2PProcessor {
     }
     var line = ""
     var separators = Set<Int>()
+    var afterSeparator = false
     for scalar in input.unicodeScalars {
       if CharacterSet.newlines.contains(scalar) {
         separators.insert(line.utf8.count)
+        afterSeparator = true
+      } else if !scalar.properties.isGraphemeExtend {
+        afterSeparator = false
+      }
+      // An orphaned accent or variation selector would attach to the last
+      // replacement space and make Misaki merge it into the preceding word.
+      if afterSeparator {
         line += String(repeating: " ", count: scalar.utf8.count)
       } else {
         line.unicodeScalars.append(scalar)
       }
     }
     let (_, tokens) = misaki.phonemize(text: line)
-    // Python Misaki uses inline separators to distinguish words but adds
-    // no phoneme space against punctuation. Keep actual spaces intact.
+    // A silent mark such as "(" must not erase the only word boundary.
+    func emitsPunctuation(_ token: MToken) -> Bool {
+      guard let phonemes = token.phonemes, !phonemes.isEmpty else { return false }
+      return phonemes.allSatisfy(\.isPunctuation)
+    }
     for (left, right) in zip(tokens, tokens.dropFirst()) where !left.whitespace.isEmpty {
       let offset = line.utf8.distance(from: line.startIndex, to: left.tokenRange.upperBound)
       guard separators.contains(offset) else { continue }
-      if left.text.allSatisfy(\.isPunctuation) || right.text.allSatisfy(\.isPunctuation) {
+      if emitsPunctuation(left) || emitsPunctuation(right) {
         left.whitespace = ""
       }
     }

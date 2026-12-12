@@ -201,10 +201,15 @@ pitch and the random excitation generated separately in normal synthesis.
 The default line split follows Kokoro's `\n+` pattern, including the LF in
 CRLF. Within a line, Kokoro gives MisakiSwift spaces for bare CR, vertical
 tab, form feed, NEL, U+2028 and U+2029. This keeps the words on either
-side distinct without starting another synthesis pass. At punctuation,
-the inserted space is omitted from the phonemes, as in Python Misaki
-0.9.4 with EspeakFallback. Kokoro measures each line's offsets in native
-UTF-8 storage before mapping the word ranges back into the caller's text,
+side distinct without starting another synthesis pass. Kokoro omits the
+inserted space next to emitted punctuation such as a full stop. Silent
+marks such as parentheses keep the word boundary. In `Item\u2028#5 here.`
+Swift reads “Item five” with the same space as in `Item #5 here.` Python
+Misaki 0.9.4 with EspeakFallback joins the two words at the separator.
+
+Kokoro treats unattached combining marks immediately after an inline
+separator as part of the gap. It measures each line's offsets in native
+UTF-8 storage before mapping word ranges back into the caller's text,
 including strings bridged from NSString by `JSONSerialization`.
 
 MisakiSwift `1.0.5-static.2` treats a single fractional digit as tenths of
@@ -215,7 +220,9 @@ Inline separators inside numbers can also change the reading. With the
 separators written as Unicode escapes, `$\u202945.99` keeps dollars and
 cents in Swift, and `$45\u2028.99` keeps “dollars” before “point nine nine”.
 Python misaki 0.9.4 with EspeakFallback drops the currency unit in both
-examples. Swift reads `7\u0085.5` as “seven point five”, while Python
+examples. In `It costs $\u202945.99`, Swift emits two phoneme spaces after
+“costs” because the silent dollar sign retains the separator's space.
+Swift reads `7\u0085.5` as “seven point five”, while Python
 produces a punctuation break between the two digits.
 
 There are also known tense differences. In the independent evaluation,
