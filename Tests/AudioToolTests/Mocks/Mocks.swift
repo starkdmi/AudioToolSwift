@@ -53,13 +53,18 @@ public final class MockVAD: VADProvider, @unchecked Sendable {
     
     public func streamDetection(_ audio: AsyncStream<AudioBuffer>) -> AsyncThrowingStream<VADSegment, Error> {
         AsyncThrowingStream { continuation in
-            Task {
-                for segment in mockSegments {
-                    try await Task.sleep(for: .milliseconds(5))
-                    continuation.yield(segment)
+            let producer = Task {
+                do {
+                    for segment in mockSegments {
+                        try await Task.sleep(for: .milliseconds(5))
+                        continuation.yield(segment)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
                 }
-                continuation.finish()
             }
+            continuation.onTermination = { _ in producer.cancel() }
         }
     }
     
@@ -142,13 +147,18 @@ public final class MockEnhancer: SpeechEnhancer, @unchecked Sendable {
     
     public func stream(_ input: AsyncStream<AudioBuffer>) -> AsyncThrowingStream<AudioBuffer, Error> {
         AsyncThrowingStream { continuation in
-            Task {
-                for await chunk in input {
-                    let processed = try await process(chunk)
-                    continuation.yield(processed)
+            let producer = Task {
+                do {
+                    for await chunk in input {
+                        let processed = try await process(chunk)
+                        continuation.yield(processed)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
                 }
-                continuation.finish()
             }
+            continuation.onTermination = { _ in producer.cancel() }
         }
     }
     
@@ -232,13 +242,18 @@ public final class MockTranscriber: Transcriber, @unchecked Sendable {
     
     public func streamTranscription(_ audio: AsyncStream<AudioBuffer>) -> AsyncThrowingStream<TranscriptionSegment, Error> {
         AsyncThrowingStream { continuation in
-            Task {
-                for segment in mockTranscription.segments {
-                    try await Task.sleep(for: .milliseconds(10))
-                    continuation.yield(segment)
+            let producer = Task {
+                do {
+                    for segment in mockTranscription.segments {
+                        try await Task.sleep(for: .milliseconds(10))
+                        continuation.yield(segment)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
                 }
-                continuation.finish()
             }
+            continuation.onTermination = { _ in producer.cancel() }
         }
     }
 }
