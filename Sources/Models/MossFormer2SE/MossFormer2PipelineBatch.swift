@@ -266,19 +266,9 @@ extension MossFormer2Pipeline {
         let maskedReal = alignedReal * alignedMasks
         let maskedImag = alignedImag * alignedMasks
         
-        // Batch iSTFT using the proven mlxOptimizedISTFT, over the extended length.
-        // Each result is cut back to its input's length below.
-        let batchOutput = istft(
-            real: maskedReal,
-            imag: maskedImag,
-            nFFT: args.fftLen,
-            hopLength: args.winInc,
-            winLength: args.winLen,
-            window: window,
-            center: false,
-            length: scaledBatch.dim(-1)
-        )
-        
+        let batchOutput = Self.inverseSTFT(
+            real: maskedReal, imag: maskedImag, window: window, hop: args.winInc)
+
         // Scale back down and extract individual results
         let scaledOutput = batchOutput / Self.MAX_WAV_VALUE
         

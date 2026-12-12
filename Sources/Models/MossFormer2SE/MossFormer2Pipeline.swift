@@ -283,6 +283,33 @@ public class MossFormer2Pipeline {
         return (lead, max(0, complete - length))
     }
 
+    /// Invert the non-centred spectrum [batch, bins, frames] over all complete
+    /// frames. The caller trims the overlap extension back to the input.
+    ///
+    /// SwiftAudio 1.6.0 keeps a full normalization buffer for every frame count
+    /// for the life of the process. Until we can use its uncached iSTFT, sum the
+    /// squared window at the same indices as the audio and retain neither.
+    internal static func inverseSTFT(
+        real: MLXArray, imag: MLXArray, window: MLXArray, hop: Int
+    ) -> MLXArray {
+        let batch = real.dim(0)
+        let frames = real.dim(-1)
+        let width = window.size
+        let length = (frames - 1) * hop + width
+        let spectrum = real + MLXArray(real: 0, imaginary: 1) * imag
+        let samples = MLX.irfft(spectrum.transposed(0, 2, 1), n: width, axis: -1) * window
+
+        let starts = MLXArray(0..<frames).expandedDimensions(axis: 1) * hop
+        let indices = (starts + MLXArray(0..<width)).flattened()
+        let zeros = MLXArray.zeros([length], dtype: .float32)
+        let norm = zeros.at[indices].add(tiled(window * window, repetitions: [frames]))
+        let output = MLXArray.zeros([batch, length], dtype: .float32)
+        for b in 0..<batch {
+            output[b] = zeros.at[indices].add(samples[b].flattened())
+        }
+        return output / MLX.maximum(norm, MLXArray(Float(1e-8)))
+    }
+
     /// `scaledAudio` between the zeros of `overlapExtension`, along its last axis,
     /// and how many of them are in front.
     internal static func extendedForCompleteOverlap(
@@ -429,19 +456,10 @@ public class MossFormer2Pipeline {
         predMask = Self.extended(predMask, leading: lead / args.winInc, toFrames: realPart.dim(-1))
         let maskedReal = realPart * predMask
         let maskedImag = imagPart * predMask
-        // Add batch dimension back for istft
-        let batchedReal = maskedReal.expandedDimensions(axis: 0)
-        let batchedImag = maskedImag.expandedDimensions(axis: 0)
-        let outputs = istft(
-            real: batchedReal,
-            imag: batchedImag,
-            nFFT: args.fftLen,
-            hopLength: args.winInc,
-            winLength: args.winLen,
-            window: window,
-            center: false,
-            length: extendedAudio.dim(-1)
-        ).squeezed(axis: 0)  // Remove batch dimension after istft
+        let outputs = Self.inverseSTFT(
+            real: maskedReal.expandedDimensions(axis: 0), imag: maskedImag.expandedDimensions(axis: 0),
+            window: window, hop: args.winInc
+        ).squeezed(axis: 0)
 
         // Scale back down, and back to the input: what lies between the zeros
         return outputs[lead..<(lead + audio.shape[0])] / Self.MAX_WAV_VALUE
@@ -611,28 +629,15 @@ public class MossFormer2Pipeline {
         let bgReal = real * backgroundMask
         let bgImag = imag * backgroundMask
         
-        let enhanced = istft(
-            real: maskedReal.expandedDimensions(axis: 0),
-            imag: maskedImag.expandedDimensions(axis: 0),
-            nFFT: args.fftLen,
-            hopLength: args.winInc,
-            winLength: args.winLen,
-            window: window,
-            center: false,
-            length: extendedAudio.dim(-1)
-        ).squeezed(axis: 0)[kept] / Self.MAX_WAV_VALUE
-        
-        let background = istft(
-            real: bgReal.expandedDimensions(axis: 0),
-            imag: bgImag.expandedDimensions(axis: 0),
-            nFFT: args.fftLen,
-            hopLength: args.winInc,
-            winLength: args.winLen,
-            window: window,
-            center: false,
-            length: extendedAudio.dim(-1)
-        ).squeezed(axis: 0)[kept] / Self.MAX_WAV_VALUE
-        
+        func reconstruct(_ real: MLXArray, _ imag: MLXArray) -> MLXArray {
+            Self.inverseSTFT(
+                real: real.expandedDimensions(axis: 0), imag: imag.expandedDimensions(axis: 0),
+                window: window, hop: args.winInc
+            ).squeezed(axis: 0)[kept] / Self.MAX_WAV_VALUE
+        }
+        let enhanced = reconstruct(maskedReal, maskedImag)
+        let background = reconstruct(bgReal, bgImag)
+
         return BackgroundExtractionResult(enhanced: enhanced, background: background)
     }
     
