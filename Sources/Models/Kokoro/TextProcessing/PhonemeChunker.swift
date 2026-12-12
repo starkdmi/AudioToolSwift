@@ -11,8 +11,8 @@ import MLXUtilsLibrary
 /// ends early: after the last sentence end that leaves what follows short enough,
 /// or failing that after the last colon or semicolon, or the last comma or dash, and
 /// only if there is none of those wherever the limit falls. The rules here are that
-/// pipeline's `en_tokenize` and `waterfall_last`, so that a long text is spoken in
-/// the same pieces.
+/// pipeline's `en_tokenize` and `waterfall_last`, except that a carried separator
+/// still counts toward the limit so the next chunk never loses its last phoneme.
 ///
 /// Lengths are counted as Python counts them, in Unicode scalars.
 enum PhonemeChunker {
@@ -87,12 +87,16 @@ enum PhonemeChunker {
   /// The phonemes of some tokens as the model reads them: every token's own, one
   /// space after each token that had whitespace after it, and none at either end.
   static func phonemes<Tokens: Sequence>(of tokens: Tokens) -> String where Tokens.Element == MToken {
+    joinedPhonemes(of: tokens).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private static func joinedPhonemes<Tokens: Sequence>(of tokens: Tokens) -> String where Tokens.Element == MToken {
     var joined = ""
     for token in tokens {
       joined += token.phonemes ?? ""
       if !token.whitespace.isEmpty { joined += " " }
     }
-    return joined.trimmingCharacters(in: .whitespacesAndNewlines)
+    return joined
   }
 
   /// How many of `tokens` a chunk ends with, when the token after them would take
@@ -132,7 +136,9 @@ enum PhonemeChunker {
           chunks.append(Chunk(phonemes: phonemes(of: head), tokens: head))
         }
         pending = Array(pending[end...])
-        count = length(phonemes(of: pending))
+        // A separator at the end of the carried tokens becomes an interior
+        // space as soon as we append the next word.
+        count = length(trimmingStart(joinedPhonemes(of: pending)))
         if pending.isEmpty {
           next = trimmingStart(next)
         }
