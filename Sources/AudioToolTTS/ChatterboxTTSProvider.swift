@@ -538,7 +538,9 @@ public actor ChatterboxTTSProvider: SpeechSynthesizer {
     
     /// Set reference audio for voice cloning from URL
     /// - Parameter url: Path to reference audio file (WAV recommended)
-    /// - Throws: `AudioToolError.invalidAudioFormat` for a nonempty clip shorter than 45 ms.
+    /// - Throws: File loading errors, including `AudioLoaderError.invalidChannelCount`
+    ///   for more than two channels. After decoding, a nonempty clip shorter
+    ///   than 45 ms throws `AudioToolError.invalidAudioFormat`.
     public func setReferenceAudio(from url: URL) async throws {
         guard voiceEncoder != nil, s3Gen != nil, s3Tokenizer != nil else {
             throw AudioToolError.modelNotLoaded("ChatterBox")

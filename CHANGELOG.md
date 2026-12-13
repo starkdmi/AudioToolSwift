@@ -8,9 +8,10 @@ the top heading until it ships.
 ### Fixed
 
 - Chatterbox rejects nonempty reference clips shorter than 45 ms with
-  `AudioToolError.invalidAudioFormat`. These clips could crash the speaker
-  encoder or produce non-finite audio. A rejected clip leaves the previous
-  voice in place.
+  `AudioToolError.invalidAudioFormat` after successful decoding. File
+  validation runs first, including the mono or stereo requirement.
+  Short clips could crash the speaker encoder or produce non-finite
+  audio. A rejected clip leaves the previous voice in place.
 - Chatterbox now uses the sample standard deviation in CAMPPlus speaker
   pooling, matching PyTorch and improving speaker embeddings on short clips.
 - MossFormer2 SE computes Kaldi filterbanks on CPU. With mlx-swift 0.29.1,
@@ -23,7 +24,9 @@ the top heading until it ships.
   DC and Nyquist. Rounding in the FFT could previously shift a phase
   feature by almost a full turn.
 - Kokoro splits text on line feeds, including CRLF. Other line separators
-  act as spaces within a pass so MisakiSwift keeps the following word.
+  keep words distinct within a pass, including beside silent punctuation.
+  Word ranges now select the original text across these separators in
+  strings bridged from NSString, including JSON input.
 
 ### Changed
 

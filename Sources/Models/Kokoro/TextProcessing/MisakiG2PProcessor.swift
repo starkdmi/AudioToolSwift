@@ -50,17 +50,17 @@ final class MisakiG2PProcessor : G2PProcessor {
     }
     var line = ""
     var separators = Set<Int>()
-    var afterSeparator = false
+    var inGap = false
     for scalar in input.unicodeScalars {
       if CharacterSet.newlines.contains(scalar) {
         separators.insert(line.utf8.count)
-        afterSeparator = true
-      } else if !scalar.properties.isGraphemeExtend {
-        afterSeparator = false
+        inGap = true
+      } else if inGap {
+        // Keep spaces and anything that forms one Character with a space
+        // in the gap. Otherwise Misaki can merge the gap into a word.
+        inGap = scalar == " " || (" " + String(scalar)).count == 1
       }
-      // An orphaned accent or variation selector would attach to the last
-      // replacement space and make Misaki merge it into the preceding word.
-      if afterSeparator {
+      if inGap {
         line += String(repeating: " ", count: scalar.utf8.count)
       } else {
         line.unicodeScalars.append(scalar)

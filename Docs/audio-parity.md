@@ -160,6 +160,11 @@ For custom voices, both `setReferenceAudio` entry points require at least
 Kaldi frames spaced 10 ms apart. The stride-two layer then leaves two
 values for the sample standard deviation. The provider checks duration
 before resampling and preserves the installed voice if a replacement fails.
+The 45 ms limit protects the encoder. For voice cloning, use several
+seconds of clear speech. Clips as short as 45–100 ms can produce audio
+that hits the output limit. When reading a file, the loader rejects more
+than two channels with `AudioLoaderError.invalidChannelCount` before the
+duration check.
 
 For the FP32 check, I used the original `speaker_encoder.*` weights from
 `ResembleAI/chatterbox`'s `s3gen.safetensors`. Both encoders received
@@ -213,8 +218,10 @@ marks such as parentheses keep the word boundary. In `Item\u2028#5 here.`
 Swift reads “Item five” with the same space as in `Item #5 here.` Python
 Misaki 0.9.4 with EspeakFallback joins the two words at the separator.
 
-Kokoro treats unattached combining marks immediately after an inline
-separator as part of the gap. It measures each line's offsets in native
+After an inline separator, Kokoro treats ordinary spaces and any scalar
+that forms a single Swift `Character` with a space as part of the gap.
+This includes unattached accents, spacing marks, zero-width joiners and
+skin tone modifiers. It measures each line's offsets in native
 UTF-8 storage before mapping word ranges back into the caller's text,
 including strings bridged from NSString by `JSONSerialization`.
 

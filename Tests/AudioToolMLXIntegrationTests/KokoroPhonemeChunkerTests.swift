@@ -386,10 +386,19 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
     func testInlineSeparatorsBeforeCombiningMarksKeepSourceRanges() throws {
         let processor = try G2PFactory.createG2PProcessor(engine: .misaki)
         try processor.setLanguage(.enUS)
-        for text in ["Cafe\u{2028}\u{301} open.", "Cafe\u{2028}\u{FE0F} open.", "Cafe\u{301}\u{2028}open."] {
+        let cases = [
+            ("Cafe\u{2028}\u{301} open.", "Cafe"),
+            ("Cafe\u{2028}\u{FE0F} open.", "Cafe"),
+            ("Cafe\u{2028}\u{200D} open.", "Cafe"),
+            ("Cafe\u{2028}\u{1F3FD} open.", "Cafe"),
+            ("Cafe\u{2028}\u{093E} open.", "Cafe"),
+            ("Cafe\u{2028} \u{301}open.", "Cafe"),
+            ("Cafe\u{301}\u{2028}open.", "Café"),
+        ]
+        for (text, first) in cases {
             let tokens = try XCTUnwrap(processor.process(input: text).1)
-            XCTAssertEqual(tokens.map { String(text[$0.tokenRange]) }, tokens.map(\.text))
-            XCTAssertEqual(tokens.map(\.text), [text.hasPrefix("Café") ? "Café" : "Cafe", "open", "."])
+            XCTAssertEqual(tokens.map { String(text[$0.tokenRange]) }, tokens.map(\.text), text.debugDescription)
+            XCTAssertEqual(tokens.map(\.text), [first, "open", "."], text.debugDescription)
         }
     }
 
