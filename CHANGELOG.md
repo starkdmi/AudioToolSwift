@@ -3,7 +3,7 @@
 Notable changes per release. Dates are the tag date; unreleased work sits under
 the top heading until it ships.
 
-## 0.2.2 — unreleased
+## 0.2.2 — 2026-12-13
 
 ### Fixed
 
