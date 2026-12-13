@@ -320,8 +320,9 @@ The directory holds `model.safetensors` and
 `grapheme_mtl_merged_expanded_v1.json` from the Chatterbox repository the
 provider downloads. The speech tokenizer, `model.safetensors` of
 `mlx-community/S3TokenizerV2`, goes beside them as `s3tokenizer.safetensors`
-unless it is already in the model cache. The suite computes conditioning only
-and synthesizes nothing.
+unless it is already in the model cache. The short-reference regression
+also synthesizes one seeded utterance at the 45 ms minimum and checks for
+finite output.
 
 `ChatterboxVocoderParityTests` reads the same variable and needs only
 `model.safetensors` from that directory. It holds the vocoder to PyTorch's

@@ -155,6 +155,12 @@ standard deviation. The Swift port used population variance and added
 [ChatterboxSegmentPoolingTests](../Tests/AudioToolMLXIntegrationTests/ChatterboxSegmentPoolingTests.swift)
 checks that zero variance produces zero deviation.
 
+For custom voices, both `setReferenceAudio` entry points require at least
+45 ms of audio. At 16 kHz that is 720 samples, enough for three 25 ms
+Kaldi frames spaced 10 ms apart. The stride-two layer then leaves two
+values for the sample standard deviation. The provider checks duration
+before resampling and preserves the installed voice if a replacement fails.
+
 For the FP32 check, I used the original `speaker_encoder.*` weights from
 `ResembleAI/chatterbox`'s `s3gen.safetensors`. Both encoders received
 identical 16 kHz samples from torchaudio 2.6.0 resampling prefixes of

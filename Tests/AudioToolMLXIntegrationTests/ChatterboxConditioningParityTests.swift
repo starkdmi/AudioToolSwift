@@ -9,6 +9,8 @@ import XCTest
 import AudioToolCore
 import AudioToolTestSupport
 @testable import AudioToolTTS
+@preconcurrency import AudioUtils
+@preconcurrency import MLX
 
 /// Needs the model. Point it at a directory that holds the checkpoint, the text
 /// tokenizer and the speech tokenizer's weights:
@@ -149,6 +151,56 @@ final class ChatterboxConditioningParityTests: IntegrationTestCase {
 
     func testASixteenKilohertzClipLongerThanBothWindows() async throws {
         try await check(Self.speechDialogue, minimumSNR: 44)
+    }
+
+    func testShortReferencesAreRejectedBeforeConditioning() async throws {
+        let directory = try await chatterboxDirectory(needsTokenizer: true)
+        let provider = ChatterboxTTSProvider(modelPath: directory, language: .english)
+        await provider.disableVadTrimmer()
+        try await provider.load()
+
+        // Exactly 45 ms yields three Kaldi frames and two pooled time steps.
+        let clip = try AudioLoader(config: .init(targetSampleRate: 24_000, normalizationMode: .none))
+            .load(from: fixture(speech24k.file))
+        let file = try outputDirectory().appendingPathComponent("reference.wav")
+        try AudioSaver.saveWAV(clip[0..<1080], to: file.path, sampleRate: 24_000)
+        try await provider.setReferenceAudio(from: file)
+        let installed = await provider.conditioningTensors()
+        let embedding = try XCTUnwrap(installed["gen.embedding"]?.values)
+        XCTAssertEqual(embedding.count, 192)
+        XCTAssertTrue(embedding.allSatisfy(\.isFinite))
+
+        // The old code aborted on zero frames and produced NaN on one or two.
+        for count in [480, 840, 1079] {
+            try AudioSaver.saveWAV(clip[0..<count], to: file.path, sampleRate: 24_000)
+            do {
+                try await provider.setReferenceAudio(from: file)
+                XCTFail("Accepted \(count) samples at 24 kHz")
+            } catch AudioToolError.invalidAudioFormat { }
+        }
+        for (count, channels) in [(399, 1), (400, 1), (559, 1), (560, 1), (719, 1), (719, 2)] {
+            let buffer = AudioToolCore.AudioBuffer(
+                samples: Array(repeating: 0.1, count: count * channels), sampleRate: 16_000, channels: channels)
+            do {
+                try await provider.setReferenceAudio(buffer)
+                XCTFail("Accepted \(count) frames at 16 kHz with \(channels) channels")
+            } catch AudioToolError.invalidAudioFormat { }
+        }
+        let retained = await provider.conditioningTensors()
+        XCTAssertEqual(retained.mapValues(\.values), installed.mapValues(\.values))
+
+        let phaseStep = 2 * Double.pi * 220 / 16_000
+        let samples = (0..<720).map { Float(0.1 * sin(phaseStep * Double($0))) }
+        try await provider.setReferenceAudio(AudioToolCore.AudioBuffer(samples: samples, sampleRate: 16_000))
+        let boundary = await provider.conditioningTensors()
+        let next = try XCTUnwrap(boundary["gen.embedding"]?.values)
+        XCTAssertEqual(next.count, 192)
+        XCTAssertTrue(next.allSatisfy(\.isFinite))
+        try await provider.configure(seed: 42)
+        let output = try await provider.synthesize("Hello.", voice: "default")
+        XCTAssertFalse(output.samples.isEmpty)
+        XCTAssertTrue(output.samples.allSatisfy(\.isFinite))
+        await provider.unload()
     }
 
     func testPromptTokensFollowTheInstalledReference() async throws {

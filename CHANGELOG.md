@@ -7,6 +7,10 @@ the top heading until it ships.
 
 ### Fixed
 
+- Chatterbox rejects nonempty reference clips shorter than 45 ms with
+  `AudioToolError.invalidAudioFormat`. These clips could crash the speaker
+  encoder or produce non-finite audio. A rejected clip leaves the previous
+  voice in place.
 - Chatterbox now uses the sample standard deviation in CAMPPlus speaker
   pooling, matching PyTorch and improving speaker embeddings on short clips.
 - MossFormer2 SE computes Kaldi filterbanks on CPU. With mlx-swift 0.29.1,
