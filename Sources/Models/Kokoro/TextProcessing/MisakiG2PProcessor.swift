@@ -56,9 +56,11 @@ final class MisakiG2PProcessor : G2PProcessor {
         separators.insert(line.utf8.count)
         inGap = true
       } else if inGap {
-        // Keep spaces and anything that forms one Character with a space
-        // in the gap. Otherwise Misaki can merge the gap into a word.
-        inGap = scalar == " " || (" " + String(scalar)).count == 1
+        // A mark can attach to whitespace or an invisible scalar and make
+        // Misaki merge the gap into a word. Stop at the first visible base.
+        inGap = scalar.properties.isWhitespace
+          || scalar.properties.isDefaultIgnorableCodePoint
+          || (" " + String(scalar)).count == 1
       }
       if inGap {
         line += String(repeating: " ", count: scalar.utf8.count)

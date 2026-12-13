@@ -218,12 +218,19 @@ marks such as parentheses keep the word boundary. In `Item\u2028#5 here.`
 Swift reads “Item five” with the same space as in `Item #5 here.` Python
 Misaki 0.9.4 with EspeakFallback joins the two words at the separator.
 
-After an inline separator, Kokoro treats ordinary spaces and any scalar
-that forms a single Swift `Character` with a space as part of the gap.
-This includes unattached accents, spacing marks, zero-width joiners and
-skin tone modifiers. It measures each line's offsets in native
-UTF-8 storage before mapping word ranges back into the caller's text,
-including strings bridged from NSString by `JSONSerialization`.
+After an inline separator, Kokoro treats Unicode whitespace, invisible
+scalars with the `Default_Ignorable_Code_Point` property (such as soft
+hyphens and zero-width spaces), and scalars that form a single Swift
+`Character` with a space as part of the gap. This keeps an unattached
+accent or variation selector from pulling the gap into a word.
+Kokoro replaces each UTF-8 byte of the gap with one ASCII space and
+measures offsets in native UTF-8 storage before mapping word ranges back
+into the caller's text, including strings bridged from NSString by
+`JSONSerialization`.
+
+For `Hello\u2028\u200Bthere.`, Swift gives “there” the same pronunciation
+as with U+2028 alone (`ðɛɹ`). Python Misaki 0.9.4 with EspeakFallback
+stresses it in both cases (`ðˈɛɹ`).
 
 MisakiSwift `1.0.5-static.2` treats a single fractional digit as tenths of
 the currency unit. It reads `$1.5` as “one dollar and fifty cents”. Python

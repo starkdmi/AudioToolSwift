@@ -400,6 +400,39 @@ final class KokoroPhonemeChunkerTests: XCTestCase {
             XCTAssertEqual(tokens.map { String(text[$0.tokenRange]) }, tokens.map(\.text), text.debugDescription)
             XCTAssertEqual(tokens.map(\.text), [first, "open", "."], text.debugDescription)
         }
+
+        let gaps = [
+            "\u{3000}\u{301}", "\u{2009}\u{301}", "\u{00AD}\u{301}", "\u{FEFF}\u{301}",
+            "\u{1680}\u{301}", "\u{2000}\u{301}", "\u{2001}\u{301}", "\u{2002}\u{301}",
+            "\u{2003}\u{301}", "\u{2004}\u{301}", "\u{2005}\u{301}", "\u{2006}\u{301}",
+            "\u{2008}\u{301}", "\u{200A}\u{301}", "\u{205F}\u{301}",
+            "\u{3000}\u{200D}", "\u{2009}\u{FE0F}",
+        ]
+        for gap in gaps {
+            let text = "Word\u{2028}\(gap) next."
+            let tokens = try XCTUnwrap(processor.process(input: text).1)
+            let label = gap.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+            XCTAssertEqual(tokens.map(\.text), ["Word", "next", "."], label)
+            XCTAssertEqual(tokens.map { String(text[$0.tokenRange]) }, tokens.map(\.text), label)
+        }
+    }
+
+    func testWhitespaceAndInvisibleScalarsAfterInlineSeparatorsPreservePronunciation() throws {
+        let processor = try G2PFactory.createG2PProcessor(engine: .misaki)
+        try processor.setLanguage(.enUS)
+        for (left, right) in [("First line.", "Second line."), ("Hello", "there.")] {
+            let (expected, result) = try processor.process(input: left + "\u{2028}" + right)
+            let words = try XCTUnwrap(result).map(\.text)
+            for gap in ["\t", "\u{00A0}", "\u{2007}", "\u{202F}", "\u{200B}"] {
+                let text = left + "\u{2028}" + gap + right
+                let (phonemes, result) = try processor.process(input: text)
+                let tokens = try XCTUnwrap(result)
+                let label = gap.unicodeScalars.debugDescription
+                XCTAssertEqual(phonemes, expected, label)
+                XCTAssertEqual(tokens.map(\.text), words, label)
+                XCTAssertEqual(tokens.map { String(text[$0.tokenRange]) }, words, label)
+            }
+        }
     }
 
     func testOnlyLineFeedsStartAnotherPass() {
