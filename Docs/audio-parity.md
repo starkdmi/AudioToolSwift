@@ -48,9 +48,16 @@ The independent check of `a59f042` found a maximum sample error of
 `1.228e-5` on a noisy 30 s recording, above the `1e-5` limit. In the
 window starting at 27 s, the batched GPU FFT in mlx-swift 0.29.1 leaked
 energy into frame 375, the first frame containing only padding and dither.
-Unit dither did not prevent this. The candidate computes the Kaldi
-filterbanks on CPU for both fresh and replayed draws. The device override
-ends before the deltas, model and reconstruction.
+Unit dither did not prevent this. Version 0.2.2 moved the Kaldi
+filterbanks to CPU for both fresh and replayed draws.
+
+The local candidate uses SwiftAudio's `independentFFT` option for
+MossFormer2 SE. The Metal real FFT packs two real frames into one
+complex transform. Separating them can leave roundoff from the louder
+frame in its neighbor. A batched complex FFT gives each frame its own
+transform. Keeping bins from DC through Nyquist gives the same spectrum
+shape as the real FFT. The rest of the pipeline and dither scale are
+unchanged.
 
 CI includes a separate 30 s input of deterministic loud noise. It compares
 all 60 log-mel bins at frame 375 against torchaudio with a `1e-4` absolute
@@ -60,6 +67,44 @@ but failed the frame check (`0.01437`). With CPU filterbanks the frame
 error fell to `7.63e-6` and the peak FP32 waveform error was `3.145e-6`.
 With FP16 weights the waveform error reached `4.469e-3`. This synthetic
 case exercises the leak independently of the recording on the other machine.
+
+### Independent FFT on M1 Pro
+
+Local Release build, FP32 weights, mlx-swift 0.29.1, 48 kHz mono input,
+fresh dither. Times exclude model loading and one provider warm-up.
+Provider speeds are medians of three CPU baseline and five candidate runs.
+The filterbank measurements are medians of 21 evaluations after three
+warm-ups, including noise generation and synchronization.
+
+| Input | Provider, 0.2.2 | Provider, independent FFT | Filterbanks, 0.2.2 | Filterbanks, independent FFT |
+|---|---:|---:|---:|---:|
+| 4 s | 24.25× | 28.35× | 18.16 ms | 1.83 ms |
+| 20 s | 35.15× | 42.56× | 83.86 ms | 4.90 ms |
+| 120 s | 18.74× | 21.49× | 4 s windows | 4 s windows |
+
+The largest observed MLX allocation peak during the 20 s provider call
+grew from 2.143 to 2.171 GB. This excludes other process memory. At
+4, 20 and 30 s with MLX seeds 41 and 42, the candidate's FP32 output
+differed from the released path by at most `2.46e-6`. This comparison
+uses normal inference.
+
+With recorded PyTorch dither, the two local runs covered the CI speech
+fixture and the television recording described below. Both also included
+the same loud-noise case. All 180 comparisons against PyTorch met the
+`1e-5` FP32 limit, including the separate tail references described above.
+The maximum absolute error was `3.31e-6` on loud noise, `2.58e-6` on the
+television recording and `1.44e-6` on speech. All 36 streaming versus
+buffered checks were within `1.20e-7`. The padded frame error was
+`9.06e-6` against the `1e-4` limit. In the separate FP16 checkpoint
+run, peak waveform errors were `9.39e-4` on the television recording
+and `4.469e-3` on loud noise.
+
+The intermediate values changed slightly. On the first 4 s of the
+television recording, feature SNR against PyTorch went from 131.10 to
+129.54 dB and mask SNR from 107.17 to 106.49 dB. On the CI speech
+fixture the corresponding values went from 140.84 to 139.04 dB and
+115.87 to 115.69 dB. The independent M4 recording that exposed the
+original leak was unavailable locally.
 
 ### Independent verification of `97b72d1`
 
@@ -73,7 +118,7 @@ Throughput with CPU filterbanks fell from 54.8× to 46× real time at
 4 s and from 41.3× to 32.6× at 120 s compared with `a59f042`. One of
 three runs at 20 s peaked at 3.41 GB, exceeding the old 3.31 GB estimate.
 
-### Local measurements
+### Earlier CPU filterbank measurements
 
 The reference was ClearerVoice-Studio `6b3774dc79c46ae8bed2a4fa5f706f0ac8c75c61`,
 torch and torchaudio 2.6.0 on CPU, with the original FP32 checkpoint.

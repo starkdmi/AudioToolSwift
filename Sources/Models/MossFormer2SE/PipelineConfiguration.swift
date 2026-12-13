@@ -100,7 +100,10 @@ public struct PipelineConfiguration {
                 winLen: winLen,
                 winInc: winInc,
                 numMels: numMels,
-                winType: winType
+                winType: winType,
+                // The Metal real FFT pairs adjacent frames. Keep a loud
+                // frame's roundoff out of its dither-only neighbor.
+                independentFFT: true
             )
         }
     }
