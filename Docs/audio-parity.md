@@ -9,9 +9,9 @@ clips was **7.5–38.5 dB** with dither off. The distinction matters even
 when the model's mask agrees. The old reconstruction added frames at both
 ends and suppressed two frequency bins in those frames.
 
-### Candidate behavior
+### Decoding behavior in 0.2.3
 
-The candidate uses ClearerVoice-Studio's non-centred STFT and inverse
+MossFormer2 SE uses ClearerVoice-Studio's non-centred STFT and inverse
 transform with the original mask and no extra frames. Up to and including
 960,000 samples (20 s), it takes one pass. A final incomplete hop is
 zero-filled, including the last 192 samples at 9.9 s. Longer recordings use
@@ -51,10 +51,10 @@ energy into frame 375, the first frame containing only padding and dither.
 Unit dither did not prevent this. Version 0.2.2 moved the Kaldi
 filterbanks to CPU for both fresh and replayed draws.
 
-The measurements below used AudioToolSwift `f6309da` with a local override
-to SwiftAudio `2b2c6e6`. The candidate enables `independentFFT` for
-MossFormer2 SE. Building that commit requires the override because its
-manifest still pins SwiftAudio 1.6.2, which lacks the option.
+Version 0.2.3 pins SwiftAudio 1.6.3 and enables `independentFFT` for
+MossFormer2 SE. No local override is needed. The independent FFT
+measurements below used AudioToolSwift `f6309da` with a local override
+to SwiftAudio `2b2c6e6`. Its source tree matches the 1.6.3 tag.
 
 The Metal real FFT packs two real frames into one complex transform.
 Separating them can leave roundoff from the louder
@@ -363,8 +363,8 @@ scratch build of `768bab7`. Of 74 FP32 comparisons with PyTorch 2.14.1,
 42 peak errors fell, 19 rose and 13 were unchanged. Noisy seed 31 was
 the only miss in both builds, moving from `1.2457e-5` to `1.1414e-5`.
 That experiment included 27 cases from the gate plus 47 extra draws
-and quiet or partly silent inputs. The full 95-case M4 result above
-applies to `768bab7` only.
+and quiet or partly silent inputs. The final M4 verification below
+tested the correction without the experimental switches.
 
 On the M1 Pro, the corrected build passed all 180 local FP32 waveform
 comparisons at `1e-5`. All 180 FP16-weight outputs were finite and had
@@ -399,6 +399,30 @@ the build order. The changes were under 1% at all three lengths.
 | FP32 | Corrected epsilon | 30.85× | 44.24× | 23.07× |
 | FP16 | `768bab7` | 36.35× | 44.06× | 25.67× |
 | FP16 | Corrected epsilon | 36.29× | 43.85× | 25.47× |
+
+### Independent M4 verification of `af1d2a2`
+
+The M4 run used the model code in 0.2.3, SwiftAudio `2b2c6e6`,
+mlx-swift 0.29.1 and the bundled Metal library. The CPU reference
+was unmodified ClearerVoice `6b3774d` with PyTorch 2.14.1 and torchaudio
+2.11.0. Both implementations used the same recorded dither draws.
+
+All **95 FP32 comparisons** against the stored seed-11 references
+passed at `1e-5`. Median peak error was `8.94e-7`. The largest was
+`1.937e-6` on a 192,001-sample batch item. The noisy 30 s recording
+measured `1.043e-6` through the provider, file pipeline, stream and
+upstream tail policy. Eight further comparisons peaked at `5.700e-6`.
+The repository's separate seed-1 loud-noise test peaked at `8.315e-6`.
+
+With FP16 weights the five replay outputs were finite and matched the
+reference lengths. Peak errors against FP32 ranged from `6.57e-4` to
+`8.35e-4` on the noisy recording and reached `4.468e-3` on loud noise.
+
+**Extra draws still include a miss.** All 15 loud-noise draws passed
+(seeds 21–35, maximum `8.687e-6` at seed 25). On the noisy recording,
+23 of 24 passed (seeds 21–44). Seed 31 improved from `1.246e-5` at
+`768bab7` to `1.144e-5` and still exceeded the threshold. All eight
+quiet or partly silent cases passed, peaking at `8.94e-7`.
 
 ### Independent verification of `97b72d1`
 
