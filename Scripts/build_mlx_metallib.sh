@@ -56,7 +56,19 @@ done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT/.build}"
+# SwiftPM's lowercase link follows the active build system. Also support
+# builds that only have the products directory, without the convenience link.
 OUT_DIR="$BUILD_DIR/$CONFIG"
+if [[ ! -d "$OUT_DIR" ]]; then
+  case "$CONFIG" in
+    debug) PRODUCTS=Debug ;;
+    release) PRODUCTS=Release ;;
+  esac
+  OUT_DIR="$BUILD_DIR/out/Products/$PRODUCTS"
+  if [[ ! -d "$OUT_DIR" ]]; then
+    OUT_DIR="$BUILD_DIR/$(uname -m)-apple-macosx/$CONFIG"
+  fi
+fi
 MLX_DIR="$BUILD_DIR/checkouts/mlx-swift"
 # Use the pre-generated, self-contained kernel set - this is what mlx-swift's
 # SwiftPM build compiles. The other tree, mlx/mlx/backend/metal/kernels, holds 32
@@ -68,7 +80,7 @@ KERNELS="$MLX_DIR/Source/Cmlx/mlx-generated/metal"
 [[ -d "$OUT_DIR"   ]] || { echo "error: $OUT_DIR not found - run 'swift build' for config '$CONFIG'" >&2; exit 1; }
 [[ -d "$KERNELS"   ]] || { echo "error: MLX kernels not found at $KERNELS" >&2; exit 1; }
 
-if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+if ! METAL_VERSION="$(xcrun -sdk macosx metal --version 2>/dev/null)"; then
   echo "error: the Metal Toolchain is not installed." >&2
   echo "       run: xcodebuild -downloadComponent MetalToolchain" >&2
   exit 1
@@ -77,10 +89,22 @@ fi
 OUT_METALLIB="$OUT_DIR/mlx.metallib"
 HASH_FILE="$OUT_DIR/.mlx.metallib.sha"
 
-# Skip the ~30s recompile when the kernel sources have not changed. Hash headers
-# too: a .h edit changes the output without touching any .metal file.
-CURRENT_HASH="$(find "$KERNELS" -type f \( -name '*.metal' -o -name '*.h' \) \
-  | LC_ALL=C sort | xargs cat | shasum -a 256 | awk '{print $1}')"
+# Match mlx-swift 0.29.1's deployment target. Xcode 27.2's default
+# target rejects the thread references in steel/attn/mma.h.
+METAL_FLAGS=(-target air64-apple-macos13.3 -x metal -Wall -Wextra -fno-fast-math
+             -Wno-c++17-extensions -Wno-c++20-extensions)
+
+# Include the compiler, flags and headers. Hash relative paths so moving
+# the build directory (including to a volume with spaces) is harmless.
+CURRENT_HASH="$({
+  printf '%s\n' "${METAL_VERSION%%$'\n'*}" "${METAL_FLAGS[@]}"
+  cd "$KERNELS"
+  find . -type f \( -name '*.metal' -o -name '*.h' \) | LC_ALL=C sort |
+    while IFS= read -r file; do
+      printf '%s\0' "$file"
+      cat "$file"
+    done
+} | shasum -a 256 | awk '{print $1}')"
 
 NEEDS_BUILD=1
 if [[ "$FORCE" != "1" && -f "$OUT_METALLIB" && -f "$HASH_FILE" ]]; then
@@ -93,7 +117,7 @@ if [[ "$NEEDS_BUILD" == "1" ]]; then
     < <(find "$KERNELS" -type f -name '*.metal' | LC_ALL=C sort)
   [[ "${#SRCS[@]}" -gt 0 ]] || { echo "error: no .metal sources under $KERNELS" >&2; exit 1; }
 
-  TMP="$(mktemp -d "${TMPDIR:-/tmp}/mlx-metallib.XXXXXX")"
+  TMP="$(mktemp -d "$OUT_DIR/mlx-metallib.XXXXXX")"
   trap 'rm -rf "$TMP"' EXIT
 
   echo "Compiling ${#SRCS[@]} Metal kernels ($CONFIG)..."
@@ -102,8 +126,7 @@ if [[ "$NEEDS_BUILD" == "1" ]]; then
     # Flatten the relative path into a unique name - several kernels share a
     # basename across subdirectories and would otherwise overwrite each other.
     KEY="$(printf '%s' "${SRC#"$KERNELS/"}" | shasum -a 256 | awk '{print $1}' | cut -c1-16)"
-    xcrun -sdk macosx metal -x metal -Wall -Wextra -fno-fast-math \
-      -Wno-c++17-extensions -Wno-c++20-extensions \
+    xcrun -sdk macosx metal "${METAL_FLAGS[@]}" \
       -c "$SRC" -I"$KERNELS" -o "$TMP/$KEY.air"
     AIR+=("$TMP/$KEY.air")
   done
@@ -115,17 +138,38 @@ else
   echo "mlx.metallib is up to date, skipping compile"
 fi
 
-# Place it beside every test binary; search strategy 1 is relative to the
-# executable, and the xctest bundle's binary lives in Contents/MacOS.
-ARCH="$(uname -m)-apple-macosx"
+# Keep the shader in Resources. On the next incremental build Xcode 27.2
+# tries to sign a regular file in Contents/MacOS as nested code. MLX looks
+# beside the binary, so give it a relative link that stays inside the bundle.
 FOUND=0
-for CFG in debug release; do
-  for BUNDLE in "$BUILD_DIR/$ARCH/$CFG"/*.xctest; do
-    [[ -d "$BUNDLE/Contents/MacOS" ]] || continue
-    cp -f "$OUT_METALLIB" "$BUNDLE/Contents/MacOS/mlx.metallib"
-    echo "OK: $BUNDLE/Contents/MacOS/mlx.metallib"
-    FOUND=1
-  done
+for BUNDLE in "$OUT_DIR"/*.xctest; do
+  [[ -d "$BUNDLE/Contents/MacOS" ]] || continue
+  FOUND=1
+  RESOURCE="$BUNDLE/Contents/Resources/mlx.metallib"
+  LINK="$BUNDLE/Contents/MacOS/mlx.metallib"
+  if [[ -L "$LINK" && "$(readlink "$LINK")" == ../Resources/mlx.metallib ]] &&
+      cmp -s "$OUT_METALLIB" "$RESOURCE"; then
+    echo "OK: $LINK"
+    continue
+  fi
+
+  # Swift Build signs its test bundles before this script runs. Refresh
+  # only ad hoc signatures after staging, never replace a signing identity.
+  ADHOC=0
+  if SIGNATURE="$(codesign -dvv "$BUNDLE" 2>&1)"; then
+    if [[ "$SIGNATURE" != *"Signature=adhoc"* ]]; then
+      echo "Skipping identity-signed bundle: $BUNDLE"
+      continue
+    fi
+    ADHOC=1
+  fi
+  mkdir -p "$BUNDLE/Contents/Resources"
+  cp -f "$OUT_METALLIB" "$RESOURCE"
+  ln -sf ../Resources/mlx.metallib "$LINK"
+  if [[ "$ADHOC" == 1 ]]; then
+    codesign --force --sign - --preserve-metadata=identifier,entitlements,flags,runtime "$BUNDLE"
+  fi
+  echo "OK: $LINK"
 done
 [[ "$FOUND" == "1" ]] || echo "note: no .xctest bundles yet - run 'swift build --build-tests' then re-run this"
 
