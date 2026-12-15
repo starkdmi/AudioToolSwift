@@ -93,9 +93,9 @@ public actor MossFormer2SE48KProvider: SpeechEnhancer {
     /// pass is 0.4 dB ahead in the eighth: 10 s with the soundtrack at 0 dB, whose
     /// last chunk is one second of input in front of three of padding.
     ///
-    /// Memory grows with the length of a direct pass. With CPU filterbanks,
-    /// independent FP32 testing saw a peak of 3.41 GB at 20 s. Throughput
-    /// was 46× real time at 4 s and 32.6× at 120 s with the default limit.
+    /// Memory grows with the length of a direct pass. The independent
+    /// filterbank FFT uses a full complex spectrum per frame. See
+    /// Docs/audio-parity.md for measured memory and throughput.
     ///
     /// Pass 4 to keep the memory of a chunk at every length. A value above the
     /// reference's 20 s is taken as 20, because past that the model's own pipeline

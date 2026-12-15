@@ -282,14 +282,10 @@ public class MossFormer2Pipeline {
     }
 
     static func filterbanks(_ scaled: MLXArray, args: Fbank.Args, ditherSamples: MLXArray?) throws -> MLXArray {
-        // In mlx-swift 0.29.1 a batched GPU rfft can leak energy from the last
-        // audible frame into its dither-only neighbor. Keep just Kaldi on CPU.
-        try Device.withDefaultDevice(.cpu) {
-            if let ditherSamples {
-                return try Fbank.computeFbank(scaled, args: args, ditherSamples: ditherSamples)
-            }
-            return Fbank.computeFbank(scaled, args: args)
+        if let ditherSamples {
+            return try Fbank.computeFbank(scaled, args: args, ditherSamples: ditherSamples)
         }
+        return Fbank.computeFbank(scaled, args: args)
     }
 
     /// Stack the Kaldi banks, first differences and second differences in training order.

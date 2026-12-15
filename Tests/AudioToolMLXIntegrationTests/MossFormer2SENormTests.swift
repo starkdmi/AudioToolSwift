@@ -2,25 +2,35 @@
 //  MossFormer2SENormTests.swift
 //  AudioToolMLXIntegrationTests
 //
-//  The normalization that closes MossFormer2 SE's transformer blocks
+//  Channel and closing layer normalization in MossFormer2 SE
 //
 
 import XCTest
 import AudioToolTestSupport
-import MLX
-import MLXNN
+@preconcurrency import MLX
+@preconcurrency import MLXNN
 @testable import Mossformer2MLXSwift
 
-/// Hermetic: no checkpoint, no network.
-///
-/// `MossFormerM` and `MossFormerM2` end in the layer the reference declares as
-/// `nn.LayerNorm(d_model, eps=1e-6)`. The epsilon is added to a frame's variance
-/// across channels before the square root, so it shows where that variance is about
-/// as small as the epsilon. The input here has a variance of exactly 1e-6: the layer
-/// divides by the square root of 2e-6, and would divide by that of 1.01e-6, and
-/// return values 1.4 times larger, with the 1e-8 these blocks used to carry.
+/// Both tests use low-variance frames to expose differences in epsilon
+/// without loading a checkpoint.
 final class MossFormer2SENormTests: MLXTestCase {
 
+    func testGatedFSMNChannelNormsUsePyTorchLayerNormEpsilon() {
+        // Zero mean and variance 1e-6 make the upstream epsilon visible.
+        let block = GatedFSMNBlock(dim: 4, innerChannels: 4)
+        let values: [Float] = [-0.001, 0.001, -0.001, 0.001]
+        let input = MLXArray(values).reshaped(1, 1, 4)
+        let denominator = Float(1e-6 + 1e-5).squareRoot()
+        for (name, norm) in [("norm1", block.norm1), ("norm2", block.norm2)] {
+            let output = norm(input).asArray(Float.self)
+            XCTAssertEqual(output.count, values.count, name)
+            for (actual, value) in zip(output, values) {
+                XCTAssertEqual(actual, value / denominator, accuracy: 1e-6, name)
+            }
+        }
+    }
+
+    // The reference closes both transformer variants with nn.LayerNorm(d_model, eps=1e-6).
     func testClosingLayerNormUsesTheReferenceEpsilon() {
         let dimensions = 8
         // k - 3.5 for k in 0..<8 has a mean of zero and a variance of 5.25.

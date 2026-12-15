@@ -3,6 +3,26 @@
 Notable changes per release. Dates are the tag date; unreleased work sits under
 the top heading until it ships.
 
+## 0.2.3 — 2026-12-15
+
+### Changed
+
+- MossFormer2 SE now computes Kaldi filterbanks on the GPU using SwiftAudio
+  1.6.3. Each frame has its own FFT so a loud frame cannot leak roundoff
+  into a quiet neighbor. This restores GPU processing for the filterbanks
+  that moved to the CPU in 0.2.2.
+
+### Fixed
+
+- MossFormer2 SE preserves small negative SiLU outputs and uses PyTorch's
+  channel normalization epsilon in both places in each gated FSMN block.
+  The [parity results](Docs/audio-parity.md#independent-m4-verification-of-af1d2a2)
+  cover the full waveform and additional dither draws that exceeded the
+  FP32 tolerance.
+- The SwiftPM Metal build script now targets macOS 13.3 explicitly for
+  Xcode 27.2, handles build paths with spaces and stages shaders in test
+  bundles without breaking incremental signing.
+
 ## 0.2.2 — 2026-12-13
 
 ### Fixed
