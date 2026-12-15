@@ -2,12 +2,32 @@
 //  MossFormer2ParityTests.swift
 //  AudioToolMLXIntegrationTests
 //
-//  One pass through the FP32 SE checkpoint, with Kaldi dither disabled on both sides.
+//  Activation precision and a single FP32 pass with Kaldi dither disabled.
 //
 
 import XCTest
+import AudioToolTestSupport
 @preconcurrency import MLX
 @testable import Mossformer2MLXSwift
+
+final class MossFormer2SEActivationTests: MLXTestCase {
+    func testSiLUPreservesSmallNegativeOutputs() {
+        // Feed known logits through the real block. Its zero-initialized
+        // depthwise kernel leaves the SiLU output on the residual path.
+        let logits: [Float] = [-20, -16, -12, -8, -6, -4, 0, 4]
+        let block = FFConvM(dimIn: 8, dimOut: logits.count)
+        block.linear.update(parameters: .unflattened([
+            "weight": MLXArray.zeros([logits.count, 8]),
+            "bias": MLXArray(logits),
+        ]))
+        let actual = block(MLXArray.ones([1, 1, 8])).asArray(Float.self)
+        XCTAssertEqual(actual.count, logits.count)
+        for (x, y) in zip(logits, actual) {
+            let expected = Float(Double(x) / (1 + exp(-Double(x))))
+            XCTAssertEqual(y, expected, accuracy: abs(expected) * 1e-6, "SiLU at \(x)")
+        }
+    }
+}
 
 extension MossFormer2LongAudioModelTests {
     func testSEStagesAgainstPyTorch() async throws {

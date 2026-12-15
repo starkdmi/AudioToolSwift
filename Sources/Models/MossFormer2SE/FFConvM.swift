@@ -90,7 +90,9 @@ public class FFConvM: Module {
         // Linear layer
         output = linear(output)         // Index 1
         
-        output = silu(output)           // Index 2
+        // PyTorch SiLU. MLX's Metal sigmoid subtracts from 1 for negative
+        // inputs, losing precision when the result is close to zero.
+        output = output / (1 + MLX.exp(-output))
         
         output = conv_module(output)    // Index 3
         

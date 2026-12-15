@@ -51,9 +51,13 @@ energy into frame 375, the first frame containing only padding and dither.
 Unit dither did not prevent this. Version 0.2.2 moved the Kaldi
 filterbanks to CPU for both fresh and replayed draws.
 
-The local candidate uses SwiftAudio's `independentFFT` option for
-MossFormer2 SE. The Metal real FFT packs two real frames into one
-complex transform. Separating them can leave roundoff from the louder
+The measurements below used AudioToolSwift `f6309da` with a local override
+to SwiftAudio `2b2c6e6`. The candidate enables `independentFFT` for
+MossFormer2 SE. Building that commit requires the override because its
+manifest still pins SwiftAudio 1.6.2, which lacks the option.
+
+The Metal real FFT packs two real frames into one complex transform.
+Separating them can leave roundoff from the louder
 frame in its neighbor. A batched complex FFT gives each frame its own
 transform. Keeping bins from DC through Nyquist gives the same spectrum
 shape as the real FFT. The rest of the pipeline and dither scale are
@@ -84,9 +88,9 @@ warm-ups, including noise generation and synchronization.
 
 The largest observed MLX allocation peak during the 20 s provider call
 grew from 2.143 to 2.171 GB. This excludes other process memory. At
-4, 20 and 30 s with MLX seeds 41 and 42, the candidate's FP32 output
-differed from the released path by at most `2.46e-6`. This comparison
-uses normal inference.
+4, 20 and 30 s with MLX seeds 41 and 42, the largest FP32 difference
+between the candidate and 0.2.2 on this M1 Pro was `2.46e-6`. This
+compares two Swift runs with fresh dither generated from the same seed.
 
 With recorded PyTorch dither, the two local runs covered the CI speech
 fixture and the television recording described below. Both also included
@@ -106,11 +110,232 @@ fixture the corresponding values went from 140.84 to 139.04 dB and
 115.87 to 115.69 dB. The independent M4 recording that exposed the
 original leak was unavailable locally.
 
+### Independent FFT on M4
+
+The independent M4 check used the same pair of commits. All 21,132
+frame-isolation cases passed. SwiftAudio's default path matched 1.6.2
+bit for bit in 102 cases. At 4 s, three candidate runs were near 42×
+real time and three were near 54×.
+
+| Input | Provider, 0.2.2 | Provider, independent FFT | Filterbanks, 0.2.2 | Filterbanks, independent FFT |
+|---|---:|---:|---:|---:|
+| 4 s | 45.05× | 48.18× | 12.35 ms | 2.24 ms |
+| 20 s | 43.32× | 50.17× | 60.48 ms | 11.24 ms |
+| 120 s | 32.53× | 38.07× | 4 s windows | 4 s windows |
+
+With MLX seed 41, the two Swift paths differed by `5.156e-6` at 30 s.
+With recorded PyTorch draws, all 95 FP32 waveform comparisons passed
+against unmodified ClearerVoice (maximum `2.086e-6`, noisy 30 s recording
+`1.937e-6`). Eight additional comparisons peaked at `6.422e-6`. The
+loud-noise waveform error was `5.886e-6` and the padded frame error was
+`1.395e-5` (frame limit `1e-4`). The speech fixture measured 135.81 dB
+for features and 114.56 dB for the mask.
+
+**Additional dither draws exceeded the waveform limit on both paths.**
+On the noisy recording (PyTorch seeds 21–44) and loud noise (21–35),
+each path passed 37 of 39 full-waveform comparisons at `1e-5`. The
+candidate peaked at `1.737e-5` on the recording with seed 31, at zero-based
+sample 1,439,821 of 1,440,000. The large errors on that recording were
+174–183 samples from the end, counting the final sample as 1. Version
+0.2.2 peaked at `1.066e-5` on loud noise with seed 34 and reached
+`1.025e-5` on the recording with seed 28.
+
+### M4 tail diagnostic
+
+The follow-up replayed the noisy recording's window starting at 27 s
+with identical dither draws. The table gives the peak absolute sample
+error in the kept part of that window against the unmodified FP32
+reference. Both paths ran the Swift model and reconstruction. Only the
+filterbank computation changed.
+
+| PyTorch reference | Seed | Independent GPU FFT | CPU filterbanks |
+|---|---:|---:|---:|
+| 2.14.1 | 31 | `1.737e-5` | `1.76e-6` |
+| 2.6.0 | 31 | `1.884e-5` | `7.2e-7` |
+| 2.14.1 | 28 | `7.45e-6` | `1.028e-5` |
+| 2.14.1 | 11 | `1.94e-6` | `1.94e-6` |
+
+At seed 31, the largest differences feeding the spike were in the
+predicted mask at frames 370–374, bins 5–8 (125–200 Hz). The mask error
+there was `4.6e-5` to `5.5e-5` with GPU filterbanks and `5e-6` to
+`7e-6` with CPU filterbanks. With the PyTorch mask, Swift reconstruction
+alone differed by `4.2e-7`. The overlap-add denominator was about 1.986.
+
+The following substitutions were diagnostic only. Against PyTorch
+2.14.1, supplying PyTorch features to the Swift model gave `2.38e-6`.
+Feeding Swift GPU features to the PyTorch model gave `4.53e-6`. Replacing
+only frames 371–375 of the PyTorch features with their Swift values gave
+`1.18e-5`. These errors do not add linearly.
+
+The two PyTorch versions produced identical draws and features for seed
+31. Their tail waveforms differed by `1.55e-6`. In a separate precision
+check the FP32 reference differed from its FP64 run by `5.57e-6` at
+seed 31. The GPU and CPU paths differed from that FP64 run by `2.29e-5`
+and `3.93e-6` respectively. The release criterion remains `1e-5` against
+the original FP32 output over the whole waveform.
+
+### M4 sweep across 100 dither draws
+
+The independent follow-up used PyTorch seeds 21–120 on the **same**
+30 s recording. Each observation is the maximum absolute sample error
+over samples 1,320,000 through 1,439,999, the kept part of the last pass.
+The reference used torch 2.14.1 and torchaudio 2.11.0. The Swift Debug
+build used Swift Build's bundled `default.metallib`.
+
+| Comparison | Median | Maximum (seed) | Above `1e-5` |
+|---|---:|---:|---:|
+| GPU vs PyTorch FP32 | `1.52e-6` | `2.083e-5` (57) | 7/100 |
+| CPU vs PyTorch FP32 | `1.55e-6` | `3.12e-5` (69) | 3/100 |
+| GPU vs FP64 diagnostic | `1.66e-6` | `2.295e-5` (31) | 4/100 |
+| CPU vs FP64 diagnostic | `1.51e-6` | `2.019e-5` (69) | 2/100 |
+| PyTorch FP32 vs FP64 diagnostic | `7.58e-7` | `1.281e-5` (57) | 2/100 |
+
+Only seed 69 exceeded the FP32 limit on both Swift paths. The paired
+counts give an exact two-sided McNemar p-value of 0.289. This sample
+does not establish equivalence. The GPU model inputs had higher RMS
+error against FP64 than the CPU inputs on every draw. Feature error
+near the tail was a poor predictor of waveform error. The FP64 results
+measure sensitivity to precision and leave the FP32 target unchanged.
+
+### Where the M4 tail error grows
+
+The follow-up traced 57 activations per feature path on the same M4.
+All seven runs reproduced the stock Swift masks exactly and passed the
+PyTorch replay checks. Five selected seeds used the noisy recording, one
+run repeated seed 31 and one used loud noise. The comparisons below use
+the original FP32 waveform as the fixed target.
+
+**Early layers influence the final sample.** Each column moves the
+boundary between Swift and PyTorch. Swift computed the GPU features
+and ran through the indicated stage, then PyTorch ran everything left,
+including synthesis. Values are signed errors at sample 1,439,821 in
+units of `1e-6`. The last column uses the full Swift model with PyTorch
+synthesis.
+
+| Seed | Features only | Input norm | Encoder | Position added | First attention | Final mask |
+|---|---:|---:|---:|---:|---:|---:|
+| 31 | −4.53 | −10.76 | −7.72 | −8.08 | −17.43 | −17.29 |
+| 52 | +1.82 | +6.26 | +7.66 | +7.27 | +13.98 | +13.56 |
+| 57 | −9.09 | −8.23 | −9.24 | −8.91 | −20.09 | −20.74 |
+| 69 | +12.13 | +8.11 | +8.14 | +8.17 | +10.76 | +11.50 |
+| 102 | −0.33 | −0.24 | −0.33 | −0.33 | −0.06 | −0.06 |
+
+Across GPU, CPU, reference and patched features for these five seeds,
+the first-attention boundary and the ordinary Swift path agreed on
+whether this one sample exceeded `1e-5` in all 20 cases (nine above).
+The largest difference between the two results was `1.82e-6`. These
+selected cases cannot estimate a failure rate. Even with reference
+features, the Swift model and synthesis reached `−1.33e-5` on seed 57.
+
+**The last two blocks amplify earlier differences.** In frames 370–374,
+GPU-path RMS error relative to the reference activation grew from
+`4.5e-6` after block 21 to `2.83e-5` after block 23 on seed 31. On seed
+102 it fell from `3.7e-6` to `2.8e-6`. At the last memory unit on seed
+31, evaluating PyTorch on the incoming Swift state produced an RMS
+difference of `1.13e-3` from PyTorch on its own state. Switching that
+unit to Swift on the same input added a much smaller local difference
+of `1.71e-5`. The trace does not isolate a single faulty operation.
+
+### Loud-noise seed sweep on M1 Pro
+
+A local Debug diagnostic replayed PyTorch seeds 21–35 on the same 30 s
+synthetic noise, comparing all 1,440,000 samples per seed with the stock
+ClearerVoice decode (torch and torchaudio 2.6.0, FP32). The GPU candidate
+passed 15/15 with a peak of `9.57e-6` at seed 31. Replaying the 0.2.2 CPU
+filterbank path in the same build passed 14/15 with a peak of `1.0513e-5`
+at seed 34. Both maxima were at zero-based sample 879,930, in the
+unpadded window starting at 15 s.
+
+For seed 34, using PyTorch log-mel bins and computing the deltas in Swift
+reproduced the PyTorch model inputs exactly. The waveform error across
+that window's kept samples then peaked at `3.89e-6`. Supplying the PyTorch
+mask instead reduced it to `1.42e-7`. The reference waveform stayed
+unchanged. The M4 control peaked at the same sample on loud noise with
+seed 34 (`1.066e-5` CPU and `9.64e-6` GPU). This interior peak and the
+noisy recording's tail spike occur in different windows.
+
+Repeating the sweep with a single test executable and two Metal libraries
+gave the same pass counts. With the previously cached library the peaks
+were `9.57e-6` GPU and `1.050e-5` CPU. With Xcode 27.2 and
+[`build_mlx_metallib.sh`](../Scripts/build_mlx_metallib.sh) targeting
+`air64-apple-macos13.3`, they were `9.17e-6` GPU and `1.093e-5` CPU.
+Both paths run the model on the GPU. The CPU label applies only to
+filterbanks. With the rebuilt shaders the seed-1 television and loud-noise
+suite passed all 90 FP32 waveform comparisons (maximum `3.45e-6`).
+
+### SiLU with direct division
+
+The [FFConvM activation](../Sources/Models/MossFormer2SE/FFConvM.swift)
+uses `x / (1 + exp(-x))`. For large negative inputs the original MLX
+Metal sigmoid loses precision when it subtracts a value close to one
+from one. On the M4, direct division reduced RMS error against float64
+SiLU on negative first-block inputs from `7.15e-8` to `1.11e-8` on loud
+noise (seed 34, pass 5).
+
+**FP16 checkpoint, FP32 activation.** A temporary M1 Pro Debug trace
+inside `FFConvM` recorded the MLX tensor types while running
+[`testWholeWaveformFP16`](../Tests/AudioToolMLXIntegrationTests/MossFormer2WaveformTests.swift)
+on the television and loud-noise fixtures. Each of ten graph traces
+covered 120 projections across 24 blocks. All weights were FP16 and
+every SiLU input, exponential and result was FP32. All 90 waveform
+comparisons returned finite samples at the expected length. The peak
+error against FP32 was `4.4655e-3`. A separate 8,201-input grid forced
+FP16 arithmetic and division returned zero for 1,183 representable
+nonzero outputs. The measured checkpoint path needs no extra cast.
+
+With division, the **standard FP32 waveform gate** passed 180/180 local
+comparisons across the speech and television suites, including loud
+noise, with a peak of `5.1931e-6`. The limit remains `1e-5`. The stress
+tests below vary the recorded dither and include failures outside that
+gate. They use unmodified ClearerVoice FP32 outputs and the same draws
+in Swift and PyTorch.
+
+**Whole-file stress test.** Each draw uses the GPU filterbank and one
+array batch row. The table summarizes the peak absolute error over all
+1,440,000 samples of the 30 s loud-noise input for seeds 21–35. Both
+builds used `f6309da` with an activation selector, SwiftAudio `2b2c6e6`
+and the same bundled Metal library. The original column uses MLX SiLU.
+
+| Build and PyTorch reference | Original median | Division median | Original worst (seed) | Division worst (seed) | Within limit, original → division |
+|---|---:|---:|---:|---:|---:|
+| M1 Pro Release, 2.6.0 | `6.89e-6` | `5.60e-6` | `9.56e-6` (31) | `1.0684e-5` (25) | 15/15 → 14/15 |
+| M4 Debug, 2.6.0 | `6.96e-6` | `6.04e-6` | `9.90e-6` (33) | `8.78e-6` (25) | 15/15 → 15/15 |
+| M4 Debug, 2.14.1 | `7.17e-6` | `5.97e-6` | `1.042e-5` (33) | `8.60e-6` (25) | 14/15 → 15/15 |
+
+Division reduced the peak on 12 of 15 draws in each comparison. On
+the M1 Pro it increased seed 25 from `9.07e-6` to `1.0684e-5` at sample
+879,930. That draw passed on the M4 against both references. The two
+PyTorch versions differed by up to `2.89e-6` on identical loud inputs
+and draws. Machine and build configuration also varied together.
+
+The same array test used seeds 28, 31 and 34 on **different recordings**
+on the two machines. On the M1 Pro television recording, both activations
+passed all three draws against PyTorch 2.6.0. The worst peak rose from
+`1.32e-6` to `2.00e-6`. On the M4 noisy recording, division reduced
+the seed 31 peak from `1.737e-5` to `1.246e-5` against PyTorch 2.14.1.
+It still exceeded the limit.
+
+**M4 noisy recording, last window only.** The activation comparison
+repeated the [100-draw sweep](#m4-sweep-across-100-dither-draws) with
+both activations in one Debug build against PyTorch 2.14.1. Each peak
+covers the 120,000 kept samples of pass 9. GPU and CPU identify where
+the filterbanks ran.
+
+| Filterbanks | Original median | Division median | Original worst | Division worst | Above `1e-5`, original → division |
+|---|---:|---:|---:|---:|---:|
+| GPU | `1.535e-6` | `1.088e-6` | `2.083e-5` | `1.600e-5` | 7/100 → 5/100 |
+| CPU | `1.550e-6` | `1.296e-6` | `3.126e-5` | `2.798e-5` | 3/100 → 3/100 |
+
+With GPU filterbanks, division moved 71 peaks closer to PyTorch and
+27 farther away, with two ties. Seeds 31, 69, 75, 89 and 109 exceeded
+the limit. Seed 89 was a new miss at `1.00136e-5`. The M4 run did not
+repeat the full file, provider and streaming gate with division.
+
 ### Independent verification of `97b72d1`
 
 All 95 FP32 comparisons against unmodified ClearerVoice passed the
 `1e-5` whole-waveform limit. The maximum was `2.35e-6`, including
-`1.9e-6` on the previously failing 30 s recording. Fourteen additional
+`1.9e-6` on the previously failing 30 s recording. Eight additional
 comparisons, including loud noise, peaked at `6.83e-6`. The repository
 suite passed all 60 checks on that recording without skips.
 
