@@ -328,8 +328,77 @@ the filterbanks ran.
 
 With GPU filterbanks, division moved 71 peaks closer to PyTorch and
 27 farther away, with two ties. Seeds 31, 69, 75, 89 and 109 exceeded
-the limit. Seed 89 was a new miss at `1.00136e-5`. The M4 run did not
-repeat the full file, provider and streaming gate with division.
+the limit. Seed 89 was a new miss at `1.00136e-5`.
+
+### Independent M4 verification of `768bab7`
+
+With SwiftAudio `2b2c6e6` and direct-division SiLU, all 95 FP32
+comparisons passed the `1e-5` gate against the stored seed-11 references.
+The maximum was `2.503e-6` on a 192,383-sample batch item. The noisy
+30 s recording measured `1.013e-6` through the file pipeline, provider
+and stream. Eight additional comparisons peaked at `6.154e-6`. With
+FP16 weights the outputs had the expected lengths and finite samples,
+and all 1,200 traced SiLU inputs, exponentials and outputs were FP32.
+
+On the repository's separate seed-1 loud-noise fixture, the worst FP32
+error **rose** from `5.886e-6` at `f6309da` to `8.375e-6`. Outside the
+gate set, all 15 loud draws and 23 of 24 noisy draws passed. Noisy seed
+31 still reached `1.246e-5`. These measurements precede the GatedFSMN
+epsilon change below.
+
+### GatedFSMN channel normalization
+
+ClearerVoice `6b3774d` constructs both channel normalizations in each
+GatedFSMN block with PyTorch LayerNorm's default epsilon of `1e-5`.
+The [Swift block](../Sources/Models/MossFormer2SE/GatedFSMNBlock.swift)
+now passes that value explicitly at both sites, covering 48 layers.
+The closing LayerNorm still uses `1e-6`. The gate sigmoids and direct
+SiLU division are unchanged. The [regression test](../Tests/AudioToolMLXIntegrationTests/MossFormer2SENormTests.swift)
+uses a synthetic frame with variance `1e-6` to distinguish the two
+settings. With the old `1e-8`, both sites returned magnitudes of 0.9950
+instead of 0.3015.
+
+An independent M4 experiment switched only the channel epsilon in a
+scratch build of `768bab7`. Of 74 FP32 comparisons with PyTorch 2.14.1,
+42 peak errors fell, 19 rose and 13 were unchanged. Noisy seed 31 was
+the only miss in both builds, moving from `1.2457e-5` to `1.1414e-5`.
+That experiment included 27 cases from the gate plus 47 extra draws
+and quiet or partly silent inputs. The full 95-case M4 result above
+applies to `768bab7` only.
+
+On the M1 Pro, the corrected build passed all 180 local FP32 waveform
+comparisons at `1e-5`. All 180 FP16-weight outputs were finite and had
+the expected lengths. Both columns report peak absolute sample error
+against unmodified ClearerVoice FP32 (PyTorch 2.6.0, recorded dither).
+The final row compares Swift routes directly, with 36 checks per column.
+
+| Local Debug check | FP32 weights | FP16 weights |
+|---|---:|---:|
+| CI speech | `1.5572e-6` | `5.1351e-4` |
+| Television | `2.4289e-6` | `9.3922e-4` |
+| Loud noise | `4.9844e-6` | `4.4654e-3` |
+| Stream vs buffered provider | `1.1921e-7` | `1.4901e-7` |
+
+The paired Release runs compared the full 30 s FP32 array output with
+the same PyTorch draws before and after the correction. On loud seeds
+21–35, 12 peak errors fell and three rose. The median fell from
+`5.603e-6` to `5.461e-6`. **Seed 25 still exceeded the limit** at
+zero-based sample 879,930, improving from `1.0669e-5` to `1.0282e-5`.
+Both builds passed 14/15 loud draws and all three television draws
+(seeds 28, 31 and 34). The local television input differs from the
+M4 recording.
+
+M1 Pro Release provider throughput with fresh dither, in multiples of
+real time. Each cell is the median of six timed calls in two processes,
+with one warm-up per duration per process. The second pair reversed
+the build order. The changes were under 1% at all three lengths.
+
+| Weights | Build | 4 s | 20 s | 120 s |
+|---|---|---:|---:|---:|
+| FP32 | `768bab7` | 30.79× | 43.93× | 23.00× |
+| FP32 | Corrected epsilon | 30.85× | 44.24× | 23.07× |
+| FP16 | `768bab7` | 36.35× | 44.06× | 25.67× |
+| FP16 | Corrected epsilon | 36.29× | 43.85× | 25.47× |
 
 ### Independent verification of `97b72d1`
 

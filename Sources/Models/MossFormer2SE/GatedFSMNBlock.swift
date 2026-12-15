@@ -54,9 +54,9 @@ public class GatedFSMNBlock: Module {
         // PReLU activation
         self.prelu = PReLU(count: 1)
         
-        // Normalization layers
-        self.norm1 = CLayerNorm(normalizedShape: innerChannels)
-        self.norm2 = CLayerNorm(normalizedShape: innerChannels)
+        // ClearerVoice's CLayerNorm inherits torch.nn.LayerNorm's default epsilon.
+        self.norm1 = CLayerNorm(normalizedShape: innerChannels, eps: 1e-5)
+        self.norm2 = CLayerNorm(normalizedShape: innerChannels, eps: 1e-5)
         
         // Gated FSMN
         self.gated_fsmn = GatedFSMN(
